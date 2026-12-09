@@ -32,6 +32,7 @@ const {
   rational,
   sub,
   subtitleFiles,
+  timelineEnd,
 }: typeof import("../../core/dist/index.js") = await import(
   new URL(import.meta.url.endsWith(".ts") ? "../../core/src/index.ts" : "../../core/dist/index.js", import.meta.url)
     .href
@@ -433,11 +434,6 @@ function gridRounded(project: Project, timeline: Timeline) {
   }
   return result;
 }
-function extent(timeline: Timeline): Rational {
-  return timeline.tracks
-    .flatMap((track) => (track.kind === "subtitle" ? [] : track.clips))
-    .reduce((end, clip) => max(end, add(clip.timeline_start, clip.duration)), zero);
-}
 function loss(
   entity_id: string,
   entity_kind: LossItem["entity_kind"],
@@ -537,7 +533,7 @@ export const fcpxmlExporter: Exporter & { validationNotes?: string } = {
       );
     }
     const tcStart = timecodeSeconds(timeline.start_timecode, timeline.edit_rate);
-    const end = extent(timeline);
+    const end = timelineEnd(timeline);
     const spine = node("spine");
     const anchors: { start: Rational; end: Rational; item: Node; rate: Rational }[] = [];
     const paired = new Set<string>();
@@ -1064,4 +1060,5 @@ const exporter: Exporter & { validationNotes?: string } = {
 export default exporter;
 export { otioExporter, xmemlExporter };
 export type { CutRow, Exporter, LossItem, ProfileId } from "../../core/dist/index.js";
+export { type FcpxmlImportOptions, type ImportLossReport, importFcpxml } from "./fcpxml-import.ts";
 export { renderSubtitle } from "./subtitle-render.ts";
