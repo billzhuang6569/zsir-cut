@@ -4,8 +4,18 @@ import type { UiState } from "../../app-host/src/ui.js";
 import { Icon, IconButton } from "./components.js";
 import type { ProjectView } from "./connection.js";
 import { DESKTOP_AUTHOR } from "./connection.js";
-import { useEditorShortcut } from "./editorShortcuts.js";
-import { mediaDuration, mediaRange, middle, type Placement, sourceProject, threePointEdit } from "./media.js";
+import { filmstripZoom, useEditorShortcut } from "./editorShortcuts.js";
+import { MediaFilmstrip } from "./FilmstripView.js";
+import {
+  mediaDuration,
+  mediaRange,
+  middle,
+  type Placement,
+  sourceProject,
+  storylinePlacement,
+  threePointEdit,
+} from "./media.js";
+import { filmstripScales, markFilmstrip, stepFilmstrip } from "./mediaFilmstrip.js";
 import { isDesktop, listenFileDrop, openDialog, revealItemInDir } from "./platform.js";
 import { displayKey } from "./settings-keymap.js";
 import { mediaUrl, Wave } from "./TimelinePreview.js";
@@ -235,6 +245,13 @@ export function useMediaPanel({
 }) {
   const browser = state.mediaBrowser ?? { scope: "all", search: "", size: 150 };
   const { scope, search, size } = browser;
+  const [filmScale, setFilmScale] = useState(0);
+  const seconds = filmstripScales[filmScale] ?? 0;
+  const filmHover = useRef(false);
+  const changeFilmScale = (direction: -1 | 1) => {
+    setFilmScale((scale) => stepFilmstrip(scale, direction));
+    if (direction > 0 && state.sub === "list") update({ ...state, sub: "grid" });
+  };
   const setSearch = (search: string) => update({ ...state, mediaBrowser: { ...browser, search } });
   const setScope = (scope: string) => update({ ...state, mediaBrowser: { ...browser, scope } });
   const [importing, setImporting] = useState(false);
@@ -322,14 +339,24 @@ export function useMediaPanel({
   const place = () => {
     if (!selected || !project || !canPlace) return;
     const at = seekTarget(project, project.cues, state.playhead);
-    const plan = threePointEdit(placementAction, project, selected, state, at, placement);
+    const raw = threePointEdit(
+      placementAction,
+      project,
+      selected,
+      state,
+      at,
+      placement,
+      state.editTargets,
+      preset === "fcp",
+    );
+    const plan = preset === "fcp" ? storylinePlacement(project, raw, { pins: new Map(), override: false }) : raw;
     if ("error" in plan) {
       setError(plan.error);
       return;
     }
     void write("edit", `把 ${selected.name ?? "素材"} 加到时间线`, {
       timeline_id: project.id,
-      ops: [...plan.added, plan.op],
+      ops: "ops" in plan ? plan.ops : [...plan.added, plan.op],
     });
   };
   const organize = (field: string, value: unknown) =>
@@ -395,31 +422,29 @@ export function useMediaPanel({
     (key, event) => {
       if (!event || state.panel !== "media" || state.export?.open) return;
       const action = Object.entries(keymap).find(([, binding]) => binding === key)?.[0];
-      if (
-        ["⌘=", "⇧⌘=", "⌘-"].includes(key) &&
-        event.metaKey &&
-        (!action || ["zoom_in", "zoom_out", "track_taller", "track_shorter"].includes(action))
-      ) {
-        update({
-          ...state,
-          mediaBrowser: { ...browser, size: Math.max(110, Math.min(280, size + (key === "⌘-" ? -20 : 20))) },
-        });
+      const zoom = filmstripZoom(key);
+      if (zoom && (!action || ["zoom_in", "zoom_out", "track_taller", "track_shorter"].includes(action))) {
+        changeFilmScale(zoom);
         return true;
       }
-      const markIn = key === keymap.mark_in;
-      if (!selected || !state.media || selected.kind === "image" || (!markIn && key !== keymap.mark_out)) return;
-      const media = { ...state.media };
-      if (markIn) {
-        if (compare(parseRational(media.at, true), parseRational(mediaDuration(selected), true)) >= 0) return true;
-        media.in = media.at;
-        if (media.out && compare(parseRational(media.out, true), parseRational(media.at, true)) <= 0) media.out = null;
-      } else if (compare(parseRational(media.at, true), parseRational(media.in ?? "0s", true)) > 0) {
-        media.out = media.at;
-      }
-      update({ ...state, media });
+      const mark =
+        key === keymap.mark_in
+          ? "in"
+          : key === keymap.mark_out
+            ? "out"
+            : key === keymap.clear_in_out
+              ? "clear"
+              : preset === "fcp" && key === "X"
+                ? "all"
+                : null;
+      if (!selected || !state.media || selected.kind === "image" || !mark) return;
+      const media = markFilmstrip(selected, state.media, mark);
+      if (media !== state.media) update({ ...state, media });
       return true;
     },
     state.panel === "media" && state.preview === "media",
+    undefined,
+    () => state.panel === "media" && filmHover.current,
   );
   const folders = [
     ...new Set(
@@ -505,12 +530,38 @@ export function useMediaPanel({
               label={v === "grid" ? "网格" : "列表"}
               pressed={list === (v === "list")}
               className={list === (v === "list") ? "zc-icon-btn is-active" : "zc-icon-btn"}
-              onClick={() => update({ ...state, sub: v })}
+              onClick={() => {
+                filmHover.current = false;
+                update({ ...state, sub: v });
+              }}
             />
           ))}
         </fieldset>
       </header>
       <div className="zc-media-filters">
+        <fieldset className="zc-filmstrip-zoom" aria-label="素材胶片比例">
+          <button
+            type="button"
+            className="zc-btn"
+            aria-label="收起素材胶片"
+            title="⌘−"
+            disabled={filmScale === 0}
+            onClick={() => changeFilmScale(-1)}
+          >
+            −
+          </button>
+          <output aria-label="当前胶片比例">{!list && seconds ? `${seconds} 秒/格` : "整条素材"}</output>
+          <button
+            type="button"
+            className="zc-btn"
+            aria-label="展开素材胶片"
+            title="⌘+"
+            disabled={!list && filmScale === filmstripScales.length - 1}
+            onClick={() => changeFilmScale(1)}
+          >
+            +
+          </button>
+        </fieldset>
         <span className="zc-media-scope">
           <select className="zc-select" aria-label="素材范围" value={scope} onChange={(e) => setScope(e.target.value)}>
             <option value="all">全部</option>
@@ -559,74 +610,108 @@ export function useMediaPanel({
       {busy && <output>正在处理…{progress !== null && <progress value={progress} max={1} />}</output>}
       {error && <p role="alert">{error}</p>}
       <div
-        className={list ? "zc-media-list" : "zc-media-grid"}
-        style={{ gridTemplateColumns: `repeat(auto-fill,minmax(min(100%,${Math.max(100, size - 40)}px),1fr))` }}
+        className={list ? "zc-media-list" : seconds ? "zc-filmstrip-list" : "zc-media-grid"}
+        style={
+          !list && !seconds
+            ? { gridTemplateColumns: `repeat(auto-fill,minmax(min(100%,${Math.max(100, size - 40)}px),1fr))` }
+            : undefined
+        }
       >
-        {visible.map((m) => (
-          <button
-            type="button"
-            key={m.id}
-            data-media-id={m.id}
-            aria-pressed={selectedMedia.some((item) => item.id === m.id)}
-            className="zc-media-card"
-            onClick={(e) => {
-              e.currentTarget.focus({ preventScroll: true });
-              choose(m, e.metaKey || e.ctrlKey);
-            }}
-          >
-            {list ? (
-              <>
-                <Icon name={m.kind === "audio" ? "audio" : m.kind === "image" ? "image" : "clip"} />
-                <strong title={m.name}>{m.name ?? "未命名素材"}</strong>
-                <span>{m.kind !== "image" && durationText(m)}</span>
-                <span className="zc-media-spec">
-                  {m.video
-                    ? `${m.video.width} × ${m.video.height}${m.kind === "video" ? ` · ${m.video.rate} 帧/秒` : ""}`
-                    : `${m.audio?.sample_rate ?? "—"} Hz`}
-                </span>
-                <span role="img" aria-label={`评分 ${m.organize?.rating ?? 0} 星`}>
-                  {"★".repeat(m.organize?.rating ?? 0) || "—"}
-                </span>
-                <span>{used(m)} 段</span>
-              </>
-            ) : (
-              <>
-                <MediaFilm
-                  key={`${m.id}:${m.duration}:${m.video?.rate}:${config?.port}:${config?.token}`}
-                  media={m}
-                  config={config}
-                >
-                  {m.kind === "audio" && project ? (
-                    <AudioThumbnail project={project} media={m} config={config} width={size} />
-                  ) : config ? (
-                    [1].map((n) => (
-                      <img
-                        key={n}
-                        alt=""
-                        src={mediaUrl(config, "thumb", m.id, m.kind === "image" ? "0s" : middle(m))}
-                        draggable={false}
-                      />
-                    ))
-                  ) : (
-                    <Icon name={m.kind === "image" ? "image" : "clip"} />
-                  )}
-                  <span className="zc-media-used">
-                    {m.kind === "audio" && <Icon name="audio" />}
-                    {used(m) ? `已用 ${used(m)} 段` : "未用"}
+        {visible.map((m) =>
+          !list && seconds && m.kind !== "image" && m.duration && m.duration !== "0s" ? (
+            <MediaFilmstrip
+              key={m.id}
+              media={m}
+              seconds={seconds}
+              config={config}
+              selection={state.media?.id === m.id ? state.media : undefined}
+              selected={state.selected.includes(m.id)}
+              hover={(value) => {
+                filmHover.current = value;
+              }}
+              select={(patch, skim) => {
+                const selection = state.media?.id === m.id ? state.media : { id: m.id, at: "0s", in: null, out: null };
+                if (
+                  skim &&
+                  (state.playing ||
+                    (state.preview === "media" && selection === state.media && patch.at === selection.at))
+                )
+                  return;
+                update({
+                  ...state,
+                  ...(skim ? {} : { selected: [m.id], playing: false }),
+                  preview: "media",
+                  media: { ...selection, ...patch },
+                });
+              }}
+              used={used(m)}
+            />
+          ) : (
+            <button
+              type="button"
+              key={m.id}
+              data-media-id={m.id}
+              aria-pressed={selectedMedia.some((item) => item.id === m.id)}
+              className="zc-media-card"
+              onClick={(e) => {
+                e.currentTarget.focus({ preventScroll: true });
+                choose(m, e.metaKey || e.ctrlKey);
+              }}
+            >
+              {list ? (
+                <>
+                  <Icon name={m.kind === "audio" ? "audio" : m.kind === "image" ? "image" : "clip"} />
+                  <strong title={m.name}>{m.name ?? "未命名素材"}</strong>
+                  <span>{m.kind !== "image" && durationText(m)}</span>
+                  <span className="zc-media-spec">
+                    {m.video
+                      ? `${m.video.width} × ${m.video.height}${m.kind === "video" ? ` · ${m.video.rate} 帧/秒` : ""}`
+                      : `${m.audio?.sample_rate ?? "—"} Hz`}
                   </span>
-                  {m.kind !== "image" && <span className="zc-media-duration">{durationText(m)}</span>}
-                  {state.media?.id === m.id && (state.media.in || state.media.out) && (
-                    <RangeBar media={m} state={state} />
-                  )}
-                </MediaFilm>
-                <span className="zc-media-caption" title={[m.name, m.organize?.note].filter(Boolean).join(" · ")}>
-                  {m.name ?? "未命名素材"}
-                  {m.organize?.note && <small> · {m.organize.note}</small>}
-                </span>
-              </>
-            )}
-          </button>
-        ))}
+                  <span role="img" aria-label={`评分 ${m.organize?.rating ?? 0} 星`}>
+                    {"★".repeat(m.organize?.rating ?? 0) || "—"}
+                  </span>
+                  <span>{used(m)} 段</span>
+                </>
+              ) : (
+                <>
+                  <MediaFilm
+                    key={`${m.id}:${m.duration}:${m.video?.rate}:${config?.port}:${config?.token}`}
+                    media={m}
+                    config={config}
+                  >
+                    {m.kind === "audio" && project ? (
+                      <AudioThumbnail project={project} media={m} config={config} width={size} />
+                    ) : config ? (
+                      [1].map((n) => (
+                        <img
+                          key={n}
+                          alt=""
+                          src={mediaUrl(config, "thumb", m.id, m.kind === "image" ? "0s" : middle(m))}
+                          draggable={false}
+                        />
+                      ))
+                    ) : (
+                      <Icon name={m.kind === "image" ? "image" : "clip"} />
+                    )}
+                    <span className="zc-media-used">
+                      {m.kind === "audio" && <Icon name="audio" />}
+                      {used(m) ? `已用 ${used(m)} 段` : "未用"}
+                    </span>
+                    {m.kind !== "image" && <span className="zc-media-duration">{durationText(m)}</span>}
+                    {state.media?.id === m.id && (state.media.in || state.media.out) && (
+                      <RangeBar media={m} state={state} />
+                    )}
+                  </MediaFilm>
+                  <span className="zc-media-caption" title={[m.name, m.organize?.note].filter(Boolean).join(" · ")}>
+                    {m.name ?? "未命名素材"}
+                    {m.organize?.note && <small> · {m.organize.note}</small>}
+                  </span>
+                </>
+              )}
+            </button>
+          ),
+        )}
       </div>
       <section
         aria-label="拖入素材"

@@ -15,7 +15,23 @@ export type EditorShortcutHandler = (
 // undefined defers to the next handler, null means the command can run.
 type Availability = (command: EditorCommand) => string | null | undefined;
 
-const handlers = new Map<Role, { handle: EditorShortcutHandler; active: () => boolean; availability: Availability }>();
+const handlers = new Map<
+  Role,
+  {
+    handle: EditorShortcutHandler;
+    active: () => boolean;
+    hovered: () => boolean;
+    availability: Availability;
+  }
+>();
+
+export function filmstripZoom(key: string): -1 | 0 | 1 {
+  return key === "⌘-" ? -1 : key === "⌘=" || key === "⇧⌘=" ? 1 : 0;
+}
+
+export function connectionOverrideKey(event: Pick<KeyboardEvent, "key" | "code">) {
+  return event.code === "Backquote" || event.key === "`" || event.key === "~";
+}
 
 const commandRoles: Role[] = ["global", "timeline"];
 
@@ -47,6 +63,7 @@ function dispatch(event: KeyboardEvent) {
   if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) return;
   const focus = target?.closest<HTMLElement>("[data-editor-region]")?.dataset.editorRegion;
   const region: Region =
+    handlers.get("media")?.hovered() ||
     focus === "media" ||
     (!focus && (handlers.get("media")?.active() || (!handlers.has("timeline") && handlers.has("source"))))
       ? "media"
@@ -66,15 +83,17 @@ export function useEditorShortcut(
   handle: EditorShortcutHandler,
   active = false,
   availability?: Availability,
+  hovered: () => boolean = () => false,
 ) {
-  const latest = useRef({ handle, active, availability });
-  latest.current = { handle, active, availability };
+  const latest = useRef({ handle, active, availability, hovered });
+  latest.current = { handle, active, availability, hovered };
   useEffect(() => {
     const entry = {
       handle: ((key, event, region, command) =>
         latest.current.handle(key, event, region, command)) satisfies EditorShortcutHandler,
       availability: ((command) => latest.current.availability?.(command)) satisfies Availability,
       active: () => latest.current.active,
+      hovered: () => latest.current.hovered(),
     };
     if (handlers.size === 0) window.addEventListener("keydown", dispatch);
     handlers.set(role, entry);

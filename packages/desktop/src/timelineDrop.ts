@@ -1,4 +1,5 @@
 import type { ProjectView } from "./connection.js";
+import { primaryStoryline, storylineMode } from "./fcpStoryline.js";
 import { type DropTarget, type PlaceMode, placementRange } from "./media.js";
 import type { UiState } from "./state.js";
 import { div, type MediaView, mul, pixelRational, rational } from "./timeline.js";
@@ -8,8 +9,10 @@ export function dropMode(
   magnetic: boolean,
   preset: "fcp" | "premiere",
   { altKey, metaKey }: { altKey: boolean; metaKey: boolean },
+  primary = true,
 ): PlaceMode {
-  return magnetic !== (preset === "fcp" ? altKey : metaKey) ? "insert" : "overwrite";
+  if (preset === "fcp") return storylineMode(primary, !magnetic || altKey);
+  return magnetic !== metaKey ? "insert" : "overwrite";
 }
 
 export function dropPosition(position: { x: number; y: number }, ratio: number) {
@@ -37,6 +40,7 @@ export function dropTime(
   snap: boolean,
   playhead: string,
   media?: MediaView,
+  primaryOnly = false,
 ) {
   const { x, left, scroll, label, scale } = geometry;
   const duration = media ? placementRange(project, media, state).duration : "0s";
@@ -45,9 +49,11 @@ export function dropTime(
     mul(pixelRational(scale), rational(1000n)),
   );
   return snapEdges(
-    project,
+    primaryOnly
+      ? { ...project, tracks: project.tracks.filter((track) => track === primaryStoryline(project)), markers: [] }
+      : project,
     [],
-    ["0s", duration],
+    primaryOnly ? ["0s"] : ["0s", duration],
     rational(0n),
     start.numerator < 0n ? rational(0n) : start,
     scale,

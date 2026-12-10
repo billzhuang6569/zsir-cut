@@ -719,7 +719,14 @@ function applyOne(
         requested[0]!.timeline_start,
       );
       let to = t("to");
-      onGrid(to, timeline);
+      // An in-place audio move can preserve a sample-aligned start.
+      // Final validation still checks every resulting clip boundary.
+      if (
+        op.mode !== "place" ||
+        [...moving.values()].some((item) => clip(timeline, item.id).track.kind === "video") ||
+        mul(to, timeline.audio_rate).denominator !== 1n
+      )
+        onGrid(to, timeline);
       if (op.mode === "insert" && new Set([...moving.values()].map((item) => item.occurrence_id)).size !== 1)
         fail("E_VALIDATION", "Insert move requires a single occurrence");
       if (op.track_id) {

@@ -1,7 +1,9 @@
 import type { UiState } from "../../app-host/src/ui.js";
 import type { ProjectView } from "./connection.js";
+import { type Connections, planStorylineInsert, primaryStoryline, storylineEnd } from "./fcpStoryline.js";
 import {
   add,
+  type ClipView,
   compare,
   div,
   floor,
@@ -13,6 +15,7 @@ import {
   printRational,
   rational,
   sub,
+  type TrackView,
 } from "./timeline.js";
 
 export const mediaDuration = (media: MediaView) => (media.kind === "image" ? "5s" : (media.duration ?? "0s"));
@@ -62,6 +65,7 @@ export function placeMedia(
     mode?: PlaceMode;
     trackId?: (kind: MediaKind) => string;
     pairs?: ReadonlyMap<string, string>;
+    preservePrimary?: boolean;
   } = {},
 ) {
   const {
@@ -70,6 +74,7 @@ export function placeMedia(
     mode = "insert",
     trackId = () => `trk_${crypto.randomUUID()}`,
     pairs,
+    preservePrimary,
     editTargets,
     connect,
   } = options;
@@ -121,7 +126,12 @@ export function placeMedia(
     const primary =
       clicked?.id ??
       (target && "index" in target
-        ? create(primaryKind, target.index)
+        ? create(
+            primaryKind,
+            preservePrimary && primaryKind === "video"
+              ? Math.max(target.index, tracks.findIndex((track) => track.kind === "video") + 1)
+              : target.index,
+          )
         : (byKind(primaryKind)[0]?.id ?? create(primaryKind)));
     const primaryTracks = byKind(primaryKind);
     const ordinal = primaryTracks.findIndex((track) => track.id === primary);
@@ -146,7 +156,7 @@ export function placeMedia(
     ...(video && { video_track: video.id }),
     ...(audio && { audio_track: audio.id }),
   };
-  return { op, added, destinations, tracks };
+  return { op, added, destinations, tracks, primaryKind };
 }
 export const placementLabels = {
   insert_edit: "插入素材",
@@ -168,18 +178,24 @@ export function threePointEdit(
   playhead: string,
   placement: Placement,
   editTargets: Partial<Record<MediaKind, string>> = state.editTargets ?? {},
+  storyline = false,
 ) {
   if (media.kind === "audio" && placement === "video") return { error: "素材没有可放入的画面" } as const;
   const connect = action === "connect_edit";
   const insert = action === "insert_edit" || action === "append_edit";
+  const primary = storyline ? primaryStoryline(project) : undefined;
   const at =
     action === "append_edit"
-      ? "end"
+      ? storyline
+        ? primary
+          ? storylineEnd(primary)
+          : "0s"
+        : "end"
       : frameTime(frameAt((!connect && state.timelineMarks?.in) || playhead, project.edit_rate), project.edit_rate);
   return placeMedia(project, media, state, at, {
     placement,
     mode: insert ? "insert" : "overwrite",
-    editTargets,
+    editTargets: primary ? { ...editTargets, video: primary.id } : editTargets,
     connect,
   });
 }
@@ -216,5 +232,87 @@ export function sourceProject(project: ProjectView, media: MediaView): ProjectVi
         ],
       },
     ],
+  };
+}
+
+export type StorylinePlacement = {
+  pins: Connections;
+  override: boolean;
+  preview?: boolean;
+};
+
+export function storylinePlacement(
+  project: ProjectView,
+  plan: ReturnType<typeof placeMedia>,
+  context: StorylinePlacement,
+  overwrite = false,
+) {
+  if ("error" in plan) return plan;
+  const primary = primaryStoryline({ tracks: plan.tracks });
+  const onPrimary = plan.op.video_track === primary?.id && !!primary;
+  const at = plan.op.at;
+  const addTrack = [...plan.added];
+  const destinations = [...plan.destinations];
+  const tracks = [...plan.tracks];
+  const insertion =
+    onPrimary && plan.op.mode === "insert"
+      ? planStorylineInsert(project, primary, at, plan.op.duration, context.pins, context.override, (clip) =>
+          context.preview ? `${clip.id}-insert-preview` : `clp_${crypto.randomUUID()}`,
+        )
+      : { ops: [], clips: new Map<string, ClipView[]>() };
+  if (insertion.error) return { error: insertion.error };
+  const start = parseRational(at, true);
+  const end = add(start, parseRational(plan.op.duration, true));
+  const overlaps = (clip: ClipView) =>
+    compare(parseRational(clip.timeline_in.t, true), end) < 0 &&
+    compare(start, parseRational(clip.timeline_out.t, true)) < 0;
+  const occupied = (track: TrackView) =>
+    track.clips.some((clip) => (insertion.clips.get(clip.id) ?? [clip]).some(overlaps));
+  const overwritten = new Map(
+    overwrite && onPrimary ? primary.clips.filter(overlaps).map((clip) => [clip.id, clip.occurrence_id]) : [],
+  );
+  const op = { ...plan.op, mode: "overwrite" };
+  for (const [i, destination] of destinations.entries()) {
+    const track = tracks.find(({ id }) => id === destination.id);
+    if (!track) continue;
+    if (destination.id === primary?.id || (overwrite && !onPrimary)) {
+      if (track.locked) return { error: `请解锁轨道「${track.name}」` };
+      continue;
+    }
+    if (
+      !track.locked &&
+      (!occupied(track) ||
+        (onPrimary &&
+          overwrite &&
+          track.kind === "audio" &&
+          track.clips.filter(overlaps).every((clip) => {
+            const pin = context.pins.get(clip.id);
+            return pin?.offset === "0s" && !!clip.occurrence_id && clip.occurrence_id === overwritten.get(pin.parent);
+          })))
+    )
+      continue;
+    if (destination.kind === plan.primaryKind && !onPrimary) {
+      return { error: track.locked ? `请解锁轨道「${track.name}」` : `「${track.name}」已有片段，请选择空位` };
+    }
+    const available = tracks.find(
+      (item) => item.kind === destination.kind && item.id !== primary?.id && !item.locked && !occupied(item),
+    );
+    const id = available?.id ?? (context.preview ? `preview-${destination.kind}` : `trk_${crypto.randomUUID()}`);
+    if (!available) {
+      addTrack.push({ op: "add_track", id, kind: destination.kind, index: tracks.length });
+      tracks.push({ id, name: "", kind: destination.kind, enabled: true, clips: [] });
+    }
+    if (destination.kind === "audio") op.audio_track = id;
+    else op.video_track = id;
+    destinations[i] = { ...destination, id };
+  }
+  return {
+    ...plan,
+    op,
+    added: addTrack,
+    tracks,
+    destinations,
+    shifts: insertion.clips,
+    ops: [...addTrack, ...insertion.ops, op],
   };
 }

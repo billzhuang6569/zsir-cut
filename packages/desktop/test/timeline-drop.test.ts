@@ -80,7 +80,7 @@ it.each([
   [true, "fcp", false, false, "insert"],
   [true, "fcp", false, true, "insert"],
   [true, "fcp", true, false, "overwrite"],
-  [false, "fcp", true, false, "insert"],
+  [false, "fcp", true, false, "overwrite"],
   [false, "premiere", true, false, "overwrite"],
   [false, "premiere", false, true, "insert"],
   [true, "premiere", false, true, "overwrite"],

@@ -25,14 +25,14 @@ import { intervalIndex, visibleIntervals } from "./timelineViewport.js";
 
 export const SNAP_DISTANCE = 8;
 
-export function moveGroup(project: ProjectView, selected: string[], anchor: string) {
+export function moveGroup(project: ProjectView, selected: string[], anchor: string, linked = true) {
   const clips = project.tracks.filter((track) => track.kind !== "subtitle").flatMap((track) => track.clips);
   const requested = clips.filter((clip) =>
     selected.includes(anchor) ? selected.includes(clip.id) : clip.id === anchor,
   );
   const moving = clips.filter((clip) =>
     requested.some(
-      (item) => item.id === clip.id || (!!item.occurrence_id && item.occurrence_id === clip.occurrence_id),
+      (item) => item.id === clip.id || (linked && !!item.occurrence_id && item.occurrence_id === clip.occurrence_id),
     ),
   );
   const first = moving[0];
@@ -59,7 +59,7 @@ export function moveTarget(
     group.moving.map((clip) => clip.id),
     group.moving.flatMap((clip) => [clip.timeline_in.t, clip.timeline_out.t]),
     group.earliest,
-    to,
+    to.numerator < 0n ? rational(0n) : to,
     scale,
     snap,
     playhead,

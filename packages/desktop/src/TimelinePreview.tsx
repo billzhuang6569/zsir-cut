@@ -12,13 +12,27 @@ import { type GainPreview, timelineGain } from "./clipProperties.js";
 import { Clip, Icon, IconButton } from "./components.js";
 import { DESKTOP_AUTHOR, type ProjectView, type useTimelinePreferences } from "./connection.js";
 import { type EditorCommand, type EditorShortcutHandler, useEditorShortcut } from "./editorShortcuts.js";
-import { isPlacementAction, type Placement, placementLabels, threePointEdit } from "./media.js";
+import {
+  planStorylineDelete,
+  planStorylineGaps,
+  planStorylineMove,
+  planStorylineRange,
+  planStorylineTrim,
+  primaryStoryline,
+  resetConnection,
+  resolveConnections,
+  type StorylinePlan,
+  storylineBoundary,
+  storylineRows,
+} from "./fcpStoryline.js";
+import { isPlacementAction, type Placement, placementLabels, storylinePlacement, threePointEdit } from "./media.js";
 import { loadMediaResource, type Thumbs, thumbnailStyle, useMediaCache } from "./media-cache.js";
 import { layerStyle, PreviewLayer, visibleVideoLayers } from "./preview-layers.js";
 import { audioSpans, PreviewMix } from "./preview-mix.js";
 import { usePreviewStream } from "./preview-stream.js";
 import { previewRates, type ShuttleRate, shuttle } from "./preview-transport.js";
 import { useReverseAudio } from "./reverse-audio.js";
+import { StorylinePins, useStorylineConnections } from "./StorylinePins.js";
 import { SubtitleCanvas } from "./SubtitleCanvas.js";
 import { preventPointerSelection } from "./selection.js";
 import type { UiState } from "./state.js";
@@ -370,13 +384,15 @@ export function TimelinePreview({
   followRef.current = followPlayhead;
   const followScrollAt = useRef(-Infinity);
   const [previewGuides, setPreviewGuides] = useState(false);
-  const positionTap = useRef(false);
+  const [positionTool, setPositionTool] = useState(false);
   const [movePreview, setMovePreview] = useState<{
     ids: string[];
     anchor: string;
     reason: string | null;
     coverage: ReturnType<typeof moveCoverage>;
     y: number;
+    story?: StorylinePlan | null;
+    insertAt?: string | null;
     target: ReturnType<typeof moveTarget> & { insert?: NonNullable<ReturnType<typeof moveInsert>>["insert"] };
   } | null>(null);
   const clipboard = useRef<ReturnType<typeof copyClips>>([]);
@@ -389,7 +405,7 @@ export function TimelinePreview({
     setCopyPreview(null);
   }, [state.project]);
   const [trimPreview, setTrimPreview] = useState<
-    (ReturnType<typeof trimTarget> & { edge: TrimEdge; following?: ClipView[] }) | null
+    (ReturnType<typeof trimTarget> & { edge: TrimEdge; following?: ClipView[]; story?: StorylinePlan | null }) | null
   >(null);
   const [slideVisual] = useState(timelineVisual<SlidePreview>);
   const [metaKey, setMetaKey] = useState(false);
@@ -460,7 +476,8 @@ export function TimelinePreview({
     if (cueMenu) cueMenuRef.current?.querySelector("button")?.focus();
   }, [cueMenu]);
   const gestures = useTimelineGestures({
-    clickPlayhead: (x) => (preset === "fcp" && tool === "select" ? timelinePoint(x, skimming && snap)?.to : undefined),
+    clickPlayhead: (x) =>
+      preset === "fcp" && (tool === "select" || positionTool) ? timelinePoint(x, skimming && snap)?.to : undefined,
     project,
     state,
     update,
@@ -619,23 +636,39 @@ export function TimelinePreview({
         if (!anchor || anchor.time_map || anchor.speed === "map") return;
         const origin = Math.round(event.clientX);
         const scroll = gestures.scroller.current?.scrollLeft ?? 0;
-        const calculate = (point: { clientX: number; altKey: boolean; metaKey: boolean }) =>
-          trimTarget(
+        const calculate = (point: { clientX: number; altKey: boolean; metaKey: boolean }) => {
+          const ripple = dragMagnetic(point.metaKey, track.id);
+          const override = gestures.overrideConnections.current;
+          const linked = !point.altKey && (preset !== "fcp" || (!override && track.id === primary?.id));
+          const target = trimTarget(
             project,
             anchor,
             edge,
-            !point.altKey,
+            linked,
             Math.round(point.clientX) - origin + Math.round((gestures.scroller.current?.scrollLeft ?? 0) - scroll),
             scale,
             snapRef.current,
             seekTarget(project, project.cues, latest.current.state.playhead),
-            dragMagnetic(point.metaKey),
+            ripple,
           );
+          const story =
+            primary && ripple && !target.blocked
+              ? planStorylineTrim(project, primary, anchor, edge, target.to, pins, override, !point.altKey)
+              : null;
+          return { ...target, ripple, story, linked, ...(story?.error && { blocked: true, reason: story.error }) };
+        };
         let previewKey: string | undefined;
         return {
           move: (point) => {
             const target = calculate(point);
-            const key = JSON.stringify([target.to, target.line, target.blocked, point.altKey, point.metaKey]);
+            const key = JSON.stringify([
+              target.to,
+              target.line,
+              target.blocked,
+              point.altKey,
+              point.metaKey,
+              gestures.overrideConnections.current,
+            ]);
             if (previewKey !== key) {
               previewKey = key;
               setTrimPreview({ ...target, edge });
@@ -650,7 +683,7 @@ export function TimelinePreview({
                   ? sub(parseRational(anchor.timeline_out.t, true), to)
                   : sub(to, parseRational(anchor.timeline_in.t, true)),
               ],
-              editCursor(dragMagnetic(point.metaKey) ? "ripple" : "trim", edge),
+              editCursor(target.ripple ? "ripple" : "trim", edge),
             );
           },
           end: (point, moved) => {
@@ -664,16 +697,20 @@ export function TimelinePreview({
               return;
             }
             if (result.to === (edge === "in" ? anchor.timeline_in.t : anchor.timeline_out.t)) return;
-            void write("edit", edge === "in" ? "修剪片段入点" : "修剪片段出点", [
-              {
-                op: "trim",
-                clip_id: id,
-                edge,
-                to: result.to,
-                ripple: dragMagnetic(point.metaKey),
-                linked: !point.altKey,
-              },
-            ]);
+            void write(
+              "edit",
+              edge === "in" ? "修剪片段入点" : "修剪片段出点",
+              result.story?.ops ?? [
+                {
+                  op: "trim",
+                  clip_id: id,
+                  edge,
+                  to: result.to,
+                  ripple: result.ripple,
+                  linked: result.linked,
+                },
+              ],
+            );
           },
           cancel: () => {
             setTrimPreview(null);
@@ -682,16 +719,13 @@ export function TimelinePreview({
         };
       }
       if (tool !== "select") return;
-      const group = moveGroup(project, state.selected, id);
+      const group = moveGroup(project, state.selected, id, preset !== "fcp");
       if (project.tracks.some((track) => track.locked && track.clips.some((clip) => group.moving.includes(clip))))
         return;
-      positionTap.current = false;
       const origin = Math.round(event.clientX);
       const scroll = gestures.scroller.current?.scrollLeft ?? 0;
       const lane = element.closest<HTMLElement>(".zc-track-lane");
       const calculate = (event: { clientX: number; clientY: number; metaKey: boolean; altKey: boolean }) => {
-        const magnetic =
-          !event.altKey && dragMagnetic(event.metaKey) && !(preset === "fcp" && gestures.positionKey.current);
         const targetLane = [...(gestures.scroller.current?.querySelectorAll<HTMLElement>(".zc-track-lane") ?? [])].find(
           (lane) => {
             const rect = lane.getBoundingClientRect();
@@ -707,22 +741,72 @@ export function TimelinePreview({
           seekTarget(project, project.cues, latest.current.state.playhead),
         );
         const trackId = targetLane?.dataset.trackId ?? track.id;
+        const destination = project.tracks.find((row) => row.id === trackId);
+        const primaryMove = primary && (track.id === primary.id || trackId === primary.id);
+        const magnetic =
+          !event.altKey &&
+          (dragMagnetic(event.metaKey, trackId) || (!!primaryMove && dragMagnetic(event.metaKey, track.id)));
+        const duplicate = event.altKey;
         const pointer = div(
-          rational(BigInt(Math.round(event.clientX - ((targetLane ?? lane)?.getBoundingClientRect().left ?? 0)))),
+          rational(
+            BigInt(Math.max(0, Math.round(event.clientX - ((targetLane ?? lane)?.getBoundingClientRect().left ?? 0)))),
+          ),
           pixelRational(scale),
         );
+        const y = targetLane && lane ? targetLane.getBoundingClientRect().top - lane.getBoundingClientRect().top : 0;
+        if (primary && primaryMove && !duplicate) {
+          const anchor = group.requested.find((clip) => clip.id === id);
+          const ids = group.requested.map((clip) => clip.id);
+          const cross =
+            trackId !== track.id && anchor && destination ? { clip: anchor, track: destination } : undefined;
+          const boundary =
+            magnetic && trackId === primary.id
+              ? storylineBoundary(primary, printRational(pointer, true), ids)
+              : target.to;
+          const overwrite =
+            !magnetic && trackId === primary.id && moveCoverage(project, group, target.delta, id, trackId).length > 0;
+          const reason = cross ? moveBlockReason(project, group, target, id, trackId, "overwrite") : null;
+          const story = reason
+            ? null
+            : planStorylineMove(
+                project,
+                primary,
+                ids,
+                boundary,
+                pins,
+                gestures.overrideConnections.current,
+                magnetic,
+                cross,
+                overwrite,
+              );
+          const final = story?.at ?? target.to;
+          return {
+            target: { ...target, to: boundary, delta: sub(parseRational(final, true), group.earliest) },
+            insertAt: magnetic && trackId === primary.id ? final : null,
+            story,
+            reason: reason ?? story?.error ?? null,
+            mode: magnetic ? ("insert" as const) : overwrite ? ("overwrite" as const) : ("place" as const),
+            coverage: overwrite ? moveCoverage(project, group, target.delta, id, trackId) : [],
+            trackId,
+            y,
+            duplicate,
+          };
+        }
         const insertion = magnetic ? moveInsert(project, group, target, id, trackId, pointer) : null;
-        const coverage = magnetic || event.altKey ? [] : moveCoverage(project, group, target.delta, id, trackId);
+        const coverage =
+          magnetic || duplicate || preset === "fcp" ? [] : moveCoverage(project, group, target.delta, id, trackId);
         const mode = magnetic ? "insert" : coverage.length ? "overwrite" : "place";
-        const reason = event.altKey ? null : moveBlockReason(project, group, insertion ?? target, id, trackId, mode);
-
+        const reason = duplicate ? null : moveBlockReason(project, group, insertion ?? target, id, trackId, mode);
         return {
           target: reason ? target : (insertion ?? target),
+          story: null,
+          insertAt: null,
           reason,
           mode,
           coverage: reason ? [] : coverage,
           trackId,
-          y: targetLane && lane ? targetLane.getBoundingClientRect().top - lane.getBoundingClientRect().top : 0,
+          y,
+          duplicate,
         };
       };
       const movingIds = group.moving.map((clip) => clip.id);
@@ -749,9 +833,10 @@ export function TimelinePreview({
             preview.y,
             preview.mode,
             preview.reason,
-            event.altKey,
+            preview.duplicate,
+            gestures.overrideConnections.current,
           ]);
-          const copy = event.altKey ? duplicate(preview) : null;
+          const copy = preview.duplicate ? duplicate(preview) : null;
           if (anchor) {
             const start = parseRational(anchor.timeline_in.t, true);
             const copied = copy?.placements
@@ -765,7 +850,7 @@ export function TimelinePreview({
               [sub(parseRational(anchor.timeline_out.t, true), start)],
               preview.reason || copy?.error
                 ? "not-allowed"
-                : event.altKey || preview.mode === "insert"
+                : preview.duplicate || preview.mode === "insert"
                   ? "copy"
                   : "grabbing",
             );
@@ -774,7 +859,7 @@ export function TimelinePreview({
           previewKey = key;
           setCopyPreview(copy);
           setMovePreview(
-            event.altKey
+            preview.duplicate
               ? null
               : {
                   ids: movingIds,
@@ -783,6 +868,8 @@ export function TimelinePreview({
                   coverage: preview.coverage,
                   y: preview.y,
                   target: preview.target,
+                  story: preview.reason ? null : preview.story,
+                  insertAt: preview.reason ? null : preview.insertAt,
                 },
           );
         },
@@ -792,7 +879,7 @@ export function TimelinePreview({
           setDragFeedback(null);
           if (!moved || latest.current.state.project !== state.project) return;
           const result = calculate(event);
-          if (event.altKey) {
+          if (result.duplicate) {
             paste(duplicate(result));
             return;
           }
@@ -801,15 +888,21 @@ export function TimelinePreview({
             setWriteErrorDetail(undefined);
             return;
           }
-          void write("edit", "移动片段", [
-            {
-              op: "move",
-              clip_ids: group.requested.map((clip) => clip.id),
-              to: result.target.to,
-              mode: result.mode,
-              ...(result.trackId !== track.id ? { track_id: result.trackId } : {}),
-            },
-          ]);
+          if (result.story && !result.story.ops.length) return;
+          void write(
+            "edit",
+            "移动片段",
+            result.story?.ops ?? [
+              {
+                op: "move",
+                clip_ids: group.requested.map((clip) => clip.id),
+                to: result.target.to,
+                mode: result.mode,
+                ...(preset === "fcp" && { linked: false }),
+                ...(result.trackId !== track.id ? { track_id: result.trackId } : {}),
+              },
+            ],
+          );
         },
         cancel: () => {
           setCopyPreview(null);
@@ -836,8 +929,25 @@ export function TimelinePreview({
   const [resizedTrack, setResizedTrack] = useState<{ key: string; height: number } | null>(null);
   const snapRef = useRef(snap);
   snapRef.current = snap;
-  function dragMagnetic(meta: boolean) {
-    return preset === "premiere" && meta ? !magnetic : magnetic;
+  const primary = preset === "fcp" && !viewerOnly && project ? primaryStoryline(project) : undefined;
+  const connections = useStorylineConnections(primary ? project : null);
+  const pins = useMemo(
+    () => (primary && project ? resolveConnections(project, connections.manual ?? new Map(), primary) : new Map()),
+    [project, project?.tracks.length, primary, connections.manual],
+  );
+  const clipOwners = useMemo(
+    () =>
+      new Map(
+        project?.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, { clip, track: track.id }] as const)),
+      ),
+    [project],
+  );
+  function dragMagnetic(meta: boolean, track?: string) {
+    return preset === "fcp"
+      ? magnetic && !positionTool && !gestures.positionKey.current && track === primary?.id && !!primary
+      : meta
+        ? !magnetic
+        : magnetic;
   }
   function feedback(
     point: { clientX: number; clientY: number },
@@ -980,8 +1090,11 @@ export function TimelinePreview({
     scale,
     playhead: at,
     snap,
-    magnetic,
+    magnetic: magnetic && !positionTool,
     preset,
+    pins,
+    position: gestures.positionKey,
+    override: gestures.overrideConnections,
     call,
   });
   const skimTarget =
@@ -994,11 +1107,14 @@ export function TimelinePreview({
       track.clips.some((clip) => clip.enabled),
   );
   const layers = viewerOnly ? [] : visibleVideoLayers(project, previewAt);
-  const primary = layers[0];
-  const top = viewerOnly ? firstTrack : primary?.track;
-  const clip = viewerOnly ? firstTrack?.clips.find((clip) => clip.enabled) : primary?.clip;
+  const primaryLayer = layers[0];
+  const top = viewerOnly ? firstTrack : primaryLayer?.track;
+  const clip = viewerOnly ? firstTrack?.clips.find((clip) => clip.enabled) : primaryLayer?.clip;
   const points = useMemo(() => (project ? editPoints(project) : []), [project]);
-  const gaps = useMemo(() => (project ? timelineGaps(project) : []), [project]);
+  const gaps = useMemo(
+    () => (project ? timelineGaps(primary ? { ...project, tracks: [primary] } : project) : []),
+    [project, primary],
+  );
   const reviewMarkers = useMemo(
     () =>
       project?.markers
@@ -1029,7 +1145,7 @@ export function TimelinePreview({
       ...project.cues.flatMap((cue) => [cue.start, cue.end]),
     ].map((time) => ceil(mul(parseRational(time, true), parseRational(project.edit_rate))));
   }, [project]);
-  const media = viewerOnly ? project?.media.find((item) => item.id === clip?.media_id) : primary?.media;
+  const media = viewerOnly ? project?.media.find((item) => item.id === clip?.media_id) : primaryLayer?.media;
   const activeGainPreview = gainPreview?.ids.every((id) => state.selected.includes(id)) ? gainPreview : null;
   const gain = viewerOnly ? timelineGain(project, clip, previewAt, activeGainPreview) : 0;
   const soloAudioTrackIds = state.soloAudioTrackIds;
@@ -1597,14 +1713,57 @@ export function TimelinePreview({
     )
       ? previewAt
       : at;
-    return timelineEdit(action, project, gap ? { ...state, gap } : state, cutAt ?? target, magnetic);
+    const override = gestures.overrideConnections.current;
+    const options = gap ? { ...state, gap } : state;
+    const input = primary && options.gap ? { ...project, tracks: [primary] } : project;
+    const edit = timelineEdit(
+      action,
+      input,
+      options,
+      cutAt ?? target,
+      preset === "fcp" ? magnetic && !positionTool : magnetic,
+    );
+    if (!edit || !primary) return edit;
+    const ops: Record<string, unknown>[] = [];
+    for (const op of edit.ops) {
+      if (op.op === "remove" && "clip_ids" in op && "ripple" in op && op.ripple) {
+        const ids = op.clip_ids;
+        const story = planStorylineDelete(project, primary, ids, pins, override);
+        if (story.error) return { ...edit, ops: [], reason: story.error };
+        ops.push(...story.ops);
+      } else if (op.op === "trim" && "clip_id" in op && "edge" in op && "to" in op && op.ripple) {
+        const clip = primary.clips.find(({ id }) => id === op.clip_id);
+        const story =
+          clip && planStorylineTrim(project, primary, clip, op.edge === "in" ? "in" : "out", op.to, pins, override);
+        if (story?.error) return { ...edit, ops: [], reason: story.error };
+        ops.push(...(story ? story.ops : [{ ...op, ripple: false, linked: false }]));
+      } else if (op.op === "remove_span" && "ripple" in op && op.ripple && "range" in op) {
+        // Keep the existing range edit scoped to the primary lane.
+        const range = op.range;
+        const story = planStorylineRange(project, primary, range.start, range.duration, pins, override, true);
+        if (story.error) return { ...edit, ops: [], reason: story.error };
+        ops.push(...story.ops);
+      } else if (op.op === "close_gaps") {
+        const story = planStorylineGaps(project, primary, pins, override);
+        if (story.error) return { ...edit, ops: [], reason: story.error };
+        ops.push(...story.ops);
+      } else if (op.op === "move" && "to" in op && "clip_ids" in op) {
+        const ids = op.clip_ids;
+        const story = ids.some((id) => primary.clips.some((clip) => clip.id === id))
+          ? planStorylineMove(project, primary, ids, op.to, pins, override, false)
+          : null;
+        if (story?.error) return { ...edit, ops: [], reason: story.error };
+        ops.push(...(story ? story.ops : [{ ...op, mode: "place", linked: false }]));
+      } else ops.push(op);
+    }
+    return { ...edit, ops, originalOps: edit.ops };
   };
   const editAction = (action: string, gap?: NonNullable<UiState["gap"]>, cutAt?: string) => {
     const edit = planTimelineEdit(action, gap, cutAt);
     if (edit && "reason" in edit) setWriteError(edit.reason);
     if (edit?.ops.length)
       void write("edit", edit.label, edit.ops).then((ok) => {
-        const op = edit.ops[0];
+        const op = ("originalOps" in edit ? edit.originalOps : edit.ops)?.[0];
         if (ok && state.gap && (op?.op === "remove_span" || op?.op === "close_gaps")) {
           const current = latest.current.state;
           if (current.project === state.project && current.gap === state.gap) update({ ...current, gap: null });
@@ -1668,7 +1827,16 @@ export function TimelinePreview({
   };
   const placementPlan = (action: Parameters<typeof threePointEdit>[0]) => {
     const media = project?.media.find((item) => item.id === state.media?.id);
-    return project && media ? threePointEdit(action, project, media, state, at, placement) : null;
+    if (!project || !media) return null;
+    const plan = threePointEdit(action, project, media, state, at, placement, state.editTargets, preset === "fcp");
+    return preset === "fcp"
+      ? storylinePlacement(
+          project,
+          plan,
+          { pins, override: gestures.overrideConnections.current },
+          action === "overwrite_edit",
+        )
+      : plan;
   };
   const pastePlan = (project: ProjectView) =>
     planPaste(project, clipboard.current, previewAt, magnetic, { editTargets: state.editTargets });
@@ -1719,7 +1887,10 @@ export function TimelinePreview({
   };
   const handleShortcut: EditorShortcutHandler = (key, event, region, command) => {
     if (state.export?.open) return;
-    const action = command ?? Object.entries(keymap).find(([, binding]) => binding === key)?.[0];
+    const action =
+      command ??
+      Object.entries(keymap).find(([, binding]) => binding === key)?.[0] ??
+      (preset === "fcp" && key === "V" ? "toggle_clip" : undefined);
     if (!action) return;
     const transport = ["play_pause", "shuttle_back", "shuttle_stop", "shuttle_fwd", "step_back", "step_fwd"].includes(
       action,
@@ -1730,7 +1901,7 @@ export function TimelinePreview({
       const plan = placementPlan(action);
       if (!plan) return;
       if ("error" in plan) setWriteError(plan.error);
-      else editClips(placementLabels[action], [...plan.added, plan.op]);
+      else editClips(placementLabels[action], "ops" in plan ? plan.ops : [...plan.added, plan.op]);
       return true;
     }
     if (
@@ -1762,10 +1933,11 @@ export function TimelinePreview({
       return true;
     }
     if (action === "toggle_magnetic") {
-      if (preset === "fcp" && event?.key.toLowerCase() === "p") {
-        if (!event.repeat && !dragging.current) {
-          gestures.positionKey.current = true;
-          positionTap.current = true;
+      if (preset === "fcp") {
+        if (!event?.repeat && !dragging.current) {
+          setPositionTool((active) => !active || tool !== "select");
+          setTool("select");
+          setBladeHover(null);
         }
         return true;
       }
@@ -1803,7 +1975,7 @@ export function TimelinePreview({
         if (copied.length) {
           clipboard.current = copied;
           setClipboardStatus(null);
-          if (action === "cut") editAction(magnetic ? "ripple_delete" : "lift_delete");
+          if (action === "cut") editAction(magnetic && !positionTool ? "ripple_delete" : "lift_delete");
         }
       }
       return true;
@@ -1837,6 +2009,7 @@ export function TimelinePreview({
     }
     if (action.startsWith("tool_")) {
       if (event?.repeat) return true;
+      setPositionTool(false);
       temporaryTool.current = event
         ? {
             key: event.code || event.key.toLowerCase(),
@@ -1847,6 +2020,19 @@ export function TimelinePreview({
         : null;
       setBladeHover(null);
       setTool(action.slice(5));
+      return true;
+    }
+    if (action === "toggle_clip") {
+      const selected = project.tracks
+        .filter((track) => !track.locked)
+        .flatMap((track) => track.clips.filter((clip) => state.selected.includes(clip.id)));
+      if (selected.length && !readOnly && !event?.repeat) {
+        const enable = selected.every((clip) => !clip.enabled);
+        editClips(
+          enable ? "启用片段" : "停用片段",
+          selected.map((clip) => ({ op: "set_clip", clip_id: clip.id, enabled: enable })),
+        );
+      }
       return true;
     }
     if (action === "undo" || action === "redo") {
@@ -1916,11 +2102,6 @@ export function TimelinePreview({
     };
     const keyup = (event: KeyboardEvent) => {
       modifiers(event);
-      if (event.key.toLowerCase() === "p") {
-        gestures.positionKey.current = false;
-        if (positionTap.current) void setUi({ magnetic: !magnetic });
-        positionTap.current = false;
-      }
       const held = temporaryTool.current;
       if (!held || held.key !== (event.code || event.key.toLowerCase())) return;
       temporaryTool.current = null;
@@ -1931,7 +2112,6 @@ export function TimelinePreview({
     };
     const blur = () => {
       gestures.positionKey.current = false;
-      positionTap.current = false;
       if (temporaryTool.current) setTool(temporaryTool.current.previous);
       temporaryTool.current = null;
       setBladeHover(null);
@@ -1957,10 +2137,22 @@ export function TimelinePreview({
       ? { ...target, to: project.duration.t }
       : target;
   }
+  const setConnectionPoint = (clip: ClipView, x: number) => {
+    if (!project || !primary) return;
+    const at = timelinePoint(x, false)?.to;
+    const reset = at && resetConnection(primary, clip, at);
+    if (reset) {
+      connections.save(clip.id, reset.connection);
+      const name =
+        reset.parent.label ?? project.media.find((media) => media.id === reset.parent.media_id)?.name ?? primary.name;
+      setClipboardStatus(`连接点已移至 ${timecode(at, project)}，跟随「${name}」`);
+    } else setClipboardStatus("请点击与主线片段重叠的位置设置连接点");
+    setWriteError(null);
+  };
   const hideAudioTracks = abRoll && project?.tracks.some((track) => track.kind === "video" && track.clips.length > 0);
-  const displayedTracks = (project?.tracks ?? []).flatMap((track, index) =>
-    hideAudioTracks && track.kind === "audio" ? [] : [{ track, index }],
-  );
+  const displayedTracks = (
+    primary ? storylineRows(project?.tracks ?? []) : (project?.tracks ?? []).map((track, index) => ({ track, index }))
+  ).filter(({ track }) => !hideAudioTracks || track.kind !== "audio");
   const bladeTarget = tool === "blade" && bladeHover && !dragging.current ? timelinePoint(bladeHover.x) : null;
   const bladeClip = bladeHover
     ? project?.tracks.flatMap((track) => track.clips).find((clip) => clip.id === bladeHover.id)
@@ -2013,9 +2205,15 @@ export function TimelinePreview({
     setFittedWidth(scroller.clientWidth - label);
     setScale(fit);
   }
+  const storylinePreview = movePreview?.story?.clips ?? trimPreview?.story?.clips ?? drop.shifts;
+  let previewWidth = 0;
+  for (const clips of storylinePreview?.values() ?? []) {
+    for (const clip of clips) previewWidth = Math.max(previewWidth, pixelAt(clip.timeline_out.t, scale) + 100);
+  }
   const width = project
     ? Math.max(
         fittedWidth ?? 800,
+        previewWidth,
         fittedWidth ?? pixelAt(project.duration.t, scale) + 100,
         ...Array.from(aiChanges?.removals.values() ?? [], ({ at }) => pixelAt(at, scale) + 100),
         ...(copyPreview && "targets" in copyPreview
@@ -2086,6 +2284,7 @@ export function TimelinePreview({
         track={track}
         index={index}
         badge={badge}
+        primary={track.id === primary?.id}
         blocked={readOnly || busy}
         carrier={project?.subtitleTracks?.some((item) => item.carrier_tracks?.includes(track.id)) ?? false}
         target={target}
@@ -2117,6 +2316,7 @@ export function TimelinePreview({
   const renderTimeline = !viewerOnly && !hideTimeline;
   const viewport = useTimelineViewport(gestures.scroller, width, scale, renderTimeline && !!project);
   const tracks = project?.tracks;
+
   const cues = project?.cues;
   // biome-ignore lint/correctness/useExhaustiveDependencies: A track can be appended to the existing array.
   const trackIndexes = useMemo(
@@ -2185,8 +2385,19 @@ export function TimelinePreview({
     };
   }, [markers, markers?.length, duration]);
   const pointKeys = useMemo(() => new Set(points.map((point) => `${point.track_id}:${point.at}`)), [points]);
+  const storylineIndex = useMemo(
+    () =>
+      storylinePreview
+        ? intervalIndex(
+            [...storylinePreview].flatMap(([id, pieces]) => pieces.map((clip) => ({ id, clip }))),
+            ({ clip }) => [pixelAt(clip.timeline_in.t, 1), pixelAt(clip.timeline_out.t, 1)],
+          )
+        : null,
+    [storylinePreview],
+  );
   const leftTime = (viewport.left - 1) / scale;
   const rightTime = (viewport.right + 1) / scale;
+  const shiftedInView = storylineIndex ? visibleIntervals(storylineIndex, leftTime, rightTime).map(({ id }) => id) : [];
   const inWindow = (start: string, end = start) => pixelAt(start, 1) <= rightTime && pixelAt(end, 1) >= leftTime;
   const retained = gestures.retainedElement();
   const visibleGaps = visibleIntervals(gapIndex, leftTime, rightTime);
@@ -2232,6 +2443,7 @@ export function TimelinePreview({
     for (const id of [
       pinned,
       ...(movePreview?.ids ?? []),
+      ...shiftedInView,
       ...(slidePreview?.clips.keys() ?? []),
       ...(trimPreview?.clips.map((clip) => clip.id) ?? []),
       ...(trimPreview?.following?.map((clip) => clip.id) ?? []),
@@ -2239,6 +2451,12 @@ export function TimelinePreview({
       const clip = id ? indexForTrack.byId.get(id) : undefined;
       if (clip) candidates.add(clip);
     }
+    if (storylinePreview)
+      return [...candidates].flatMap((clip) =>
+        (storylinePreview.get(clip.id) ?? [clip]).filter(
+          (item) => item.id === pinned || inWindow(item.timeline_in.t, item.timeline_out.t),
+        ),
+      );
     return movePreview
       ? [...candidates].flatMap((clip) =>
           moveClipPreview(clip, movePreview.ids, movePreview.target.delta, insert).filter(
@@ -2721,6 +2939,7 @@ export function TimelinePreview({
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 setBladeHover(null);
+                setPositionTool(false);
                 setTool("select");
               }}
             />
@@ -2732,6 +2951,7 @@ export function TimelinePreview({
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 setBladeHover(null);
+                setPositionTool(false);
                 setTool("blade");
               }}
             />
@@ -2791,10 +3011,15 @@ export function TimelinePreview({
             />
             <IconButton
               icon="magnet"
-              label="磁性"
-              title={`磁性 ${keymap.toggle_magnetic ?? ""}`.trim()}
-              pressed={magnetic}
-              onClick={() => void setUi({ magnetic: !magnetic })}
+              label={preset === "fcp" ? "位置工具" : "磁性"}
+              title={`${preset === "fcp" ? "位置工具" : "磁性"} ${keymap.toggle_magnetic ?? ""}`.trim()}
+              pressed={preset === "fcp" ? positionTool : magnetic}
+              onClick={() => {
+                if (preset === "fcp") {
+                  setPositionTool((active) => !active);
+                  setTool("select");
+                } else void setUi({ magnetic: !magnetic });
+              }}
             />
             <IconButton
               icon="eye"
@@ -2810,6 +3035,7 @@ export function TimelinePreview({
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 setBladeHover(null);
+                setPositionTool(false);
                 setTool("roll");
               }}
             />
@@ -2823,6 +3049,7 @@ export function TimelinePreview({
                 onClick={() => {
                   temporaryTool.current = null;
                   setBladeHover(null);
+                  setPositionTool(false);
                   setTool(mode);
                 }}
               />
@@ -2878,7 +3105,7 @@ export function TimelinePreview({
           <section
             aria-label="时间线"
             className={`zc-timeline zc-track-height-${trackHeight}${tool === "blade" ? " is-blade" : ""}`}
-            data-tool={tool}
+            data-tool={positionTool && tool === "select" ? "position" : tool}
             ref={gestures.scroller}
             tabIndex={-1}
             {...gestures.handlers}
@@ -3225,11 +3452,12 @@ export function TimelinePreview({
                     <div
                       role="group"
                       aria-label={`${track.name} 放置区域`}
-                      className={`zc-track-lane${track.locked ? " is-track-locked" : ""}${!track.enabled ? " is-track-disabled" : ""}`}
+                      className={`zc-track-lane${track.id === primary?.id ? " is-primary-storyline" : ""}${track.locked ? " is-track-locked" : ""}${!track.enabled ? " is-track-disabled" : ""}`}
                       data-track-id={track.id}
                       style={{ width, cursor: track.locked ? "not-allowed" : undefined }}
                     >
                       {track.kind !== "subtitle" &&
+                        (!primary || track.id === primary.id) &&
                         tool !== "blade" &&
                         visibleGaps.map((gap) => (
                           <button
@@ -3369,7 +3597,7 @@ export function TimelinePreview({
                             const trimming = following || trimPreview?.clips.some((clip) => clip.id === original.id);
                             const previewEdge = following ? "in" : trimPreview?.edge;
                             const item =
-                              trimming && trimPreview
+                              trimming && trimPreview && !trimPreview.story
                                 ? {
                                     ...original,
                                     ...(previewEdge === "in"
@@ -3454,6 +3682,11 @@ export function TimelinePreview({
                                   if (track.kind === "subtitle") return;
                                   event.preventDefault();
                                   event.stopPropagation();
+                                  if (event.ctrlKey && event.altKey && primary) {
+                                    if (track.id !== primary.id && !readOnly)
+                                      setConnectionPoint(original, event.clientX);
+                                    return;
+                                  }
                                   openClipMenu(item.id, event.currentTarget, event.clientX, event.clientY);
                                 }}
                                 onKeyDown={(event) => {
@@ -3467,6 +3700,18 @@ export function TimelinePreview({
                                   openClipMenu(item.id, event.currentTarget, left, bottom);
                                 }}
                                 onClick={(event) => {
+                                  if (
+                                    primary &&
+                                    track.id !== primary.id &&
+                                    event.ctrlKey &&
+                                    event.altKey &&
+                                    !readOnly
+                                  ) {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    setConnectionPoint(original, event.clientX);
+                                    return;
+                                  }
                                   if (tool !== "blade") {
                                     gestures.select([item.id], event);
                                     return;
@@ -3532,7 +3777,11 @@ export function TimelinePreview({
                                       `${track.id}:${edge === "in" ? original.timeline_in.t : original.timeline_out.t}`,
                                     );
                                     const mode =
-                                      tool === "roll" && connected ? "roll" : dragMagnetic(metaKey) ? "ripple" : "trim";
+                                      tool === "roll" && connected
+                                        ? "roll"
+                                        : dragMagnetic(metaKey, track.id)
+                                          ? "ripple"
+                                          : "trim";
                                     return (
                                       <span
                                         key={edge}
@@ -3672,12 +3921,27 @@ export function TimelinePreview({
                 ))}
                 <div className="zc-timeline-overlay">
                   <DropGhost visual={drop.preview} project={project} scale={scale} />
-                  {movePreview?.target.insert && (
+                  {primary && (
+                    <StorylinePins
+                      scroller={gestures.scroller}
+                      layoutKey={displayedTracks.map(({ track }) => track.id).join("\0")}
+                      primary={primary.id}
+                      pins={pins}
+                      clips={clipOwners}
+                      shifts={storylinePreview}
+                      scale={scale}
+                      left={viewport.left}
+                      right={viewport.right}
+                    />
+                  )}
+                  {(movePreview?.target.insert || movePreview?.insertAt != null) && (
                     <div
                       role="img"
                       className="zc-insert-line"
                       aria-label="插入位置"
-                      style={{ left: `calc(var(--track-label-w) + ${pixelAt(movePreview.target.to, scale)}px)` }}
+                      style={{
+                        left: `calc(var(--track-label-w) + ${pixelAt(movePreview.insertAt ?? movePreview.target.to, scale)}px)`,
+                      }}
                     />
                   )}
                   {snap && snapPreview?.line != null && (

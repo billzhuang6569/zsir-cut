@@ -1,10 +1,19 @@
 import { type DragEvent, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { DESKTOP_AUTHOR, type ProjectView } from "./connection.js";
-import { type MediaKind, type Placement, placeMedia, placementKinds, placementRange } from "./media.js";
+import { connectionOverrideKey } from "./editorShortcuts.js";
+import { type Connections, primaryStoryline, storylineEnd } from "./fcpStoryline.js";
+import {
+  type MediaKind,
+  type Placement,
+  placeMedia,
+  placementKinds,
+  placementRange,
+  storylinePlacement,
+} from "./media.js";
 import { isDesktop, listenFileDrop } from "./platform.js";
 import type { UiState } from "./state.js";
-import { pixelAt, scrollTimelineEdge, timecode } from "./timeline.js";
+import { type ClipView, compare, parseRational, pixelAt, scrollTimelineEdge, timecode } from "./timeline.js";
 import { dropMode, dropPosition, dropTime, dropTrack, fileName } from "./timelineDrop.js";
 import { timelineVisual } from "./timelineVisual.js";
 import { importAndPlace, type TimelineLanding } from "./useFileDrop.js";
@@ -22,6 +31,9 @@ type Options = {
   snap: boolean;
   magnetic: boolean;
   preset: "fcp" | "premiere";
+  pins: Connections;
+  position: { current: boolean };
+  override: { current: boolean };
   call: (verb: string, request: Record<string, unknown>) => Promise<unknown>;
 };
 
@@ -45,6 +57,8 @@ type Preview = {
   tracks: string[];
   added: { kind: MediaKind; top: number }[];
   error?: string;
+  shifts?: Map<string, ClipView[]>;
+  overwrite?: boolean;
 };
 
 const inside = (rect: DOMRect, x: number, y: number) =>
@@ -71,29 +85,46 @@ function resolveDrop(options: Options, drag: Drag, point: Point, commit = false)
   const label = laneLeft - viewport.left + element.scrollLeft;
   if (x < Math.max(laneLeft, viewport.left + label)) return null;
   const trackIndexes = new Map(project.tracks.map((track, index) => [track.id, index]));
-  const rows = [...element.querySelectorAll<HTMLElement>("[data-track-id].zc-track-lane")].flatMap((lane) => {
-    const id = lane.dataset.trackId ?? "";
-    const index = trackIndexes.get(id);
-    if (index === undefined) return [];
-    const { top, bottom } = lane.getBoundingClientRect();
-    return [{ id, top, bottom, index }];
-  });
+  const rows = [...element.querySelectorAll<HTMLElement>("[data-track-id].zc-track-lane")]
+    .flatMap((lane) => {
+      const id = lane.dataset.trackId ?? "";
+      const index = trackIndexes.get(id);
+      if (index === undefined) return [];
+      const { top, bottom } = lane.getBoundingClientRect();
+      return [{ id, top, bottom, index }];
+    })
+    .sort((a, b) => a.top - b.top);
   const rulerBottom = rulerRow.getBoundingClientRect().bottom;
   const spot = dropTrack(y, rulerBottom, rows, project.tracks.length);
   if (!spot) return null;
   const media = drag.source === "card" ? project.media.find((item) => item.id === drag.id) : undefined;
   if (drag.source === "card" && !media) return null;
-  const at = dropTime(
+  const primary = primaryStoryline(project);
+  const onPrimary = "track" in spot.target && spot.target.track === primary?.id;
+  const mode = dropMode(magnetic && !options.position.current, preset, point, onPrimary);
+  const ripple = preset === "fcp" && mode === "insert" && onPrimary;
+  let at = dropTime(
     project,
     state,
     { x, left: viewport.left, scroll: element.scrollLeft, label, scale },
     snap,
     playhead,
     media,
+    ripple,
   );
-  const landing = { target: spot.target, at, mode: dropMode(magnetic, preset, point) };
+  if (ripple && primary?.clips.length) {
+    const end = storylineEnd(primary);
+    if (compare(parseRational(at, true), parseRational(end, true)) > 0) at = end;
+  }
+  const landing = { target: spot.target, at, mode };
   const contentTop = content.getBoundingClientRect().top;
-  const preview: Preview = { landing, top: spot.top - contentTop, tracks: [], added: [] };
+  const preview: Preview = {
+    landing,
+    top: spot.top - contentTop,
+    tracks: [],
+    added: [],
+    overwrite: mode === "overwrite" && (onPrimary || preset === "premiere"),
+  };
   if (!media) {
     if ("track" in spot.target) {
       preview.tracks = [spot.target.track];
@@ -116,24 +147,40 @@ function resolveDrop(options: Options, drag: Drag, point: Point, commit = false)
   const plan = placeMedia(project, media, state, at, {
     target: spot.target,
     placement,
+    preservePrimary: preset === "fcp",
     mode: landing.mode,
     ...(commit ? {} : { trackId: (kind) => `preview-${kind}` }),
   });
-  if ("error" in plan) {
-    preview.error = plan.error;
+  const story =
+    preset === "fcp"
+      ? storylinePlacement(
+          project,
+          plan,
+          { pins: options.pins, override: options.override.current, preview: !commit },
+          onPrimary && mode === "overwrite",
+        )
+      : null;
+  const result = story ?? plan;
+  if ("error" in result) {
+    preview.error = result.error;
     if ("track" in spot.target) preview.tracks = [spot.target.track];
     return { preview };
   }
-  preview.duration = plan.op.duration;
+  preview.duration = result.op.duration;
+  if (story && "shifts" in story && story.shifts.size) preview.shifts = story.shifts;
   // Added rows are drawn over the insertion point so hovering never changes the hit geometry.
   const bottom = (rows.at(-1)?.bottom ?? rulerBottom) + 6 - contentTop;
-  preview.added = plan.added.map(({ kind }, i) => ({
+  preview.added = result.added.map(({ kind }, i) => ({
     kind,
     top: i === 0 && "index" in spot.target ? preview.top : bottom + (i > 0 ? 28 : 0),
   }));
-  const added = new Set(plan.added.map(({ id }) => id));
-  preview.tracks = plan.destinations.filter(({ id }) => !added.has(id)).map(({ id }) => id);
-  return { preview, ops: [...plan.added, plan.op], label: `把 ${media.name ?? "素材"} 加到时间线` };
+  const added = new Set(result.added.map(({ id }) => id));
+  preview.tracks = result.destinations.filter(({ id }) => !added.has(id)).map(({ id }) => id);
+  return {
+    preview,
+    ops: story && "ops" in story ? story.ops : [...result.added, result.op],
+    label: `把 ${media.name ?? "素材"} 加到时间线`,
+  };
 }
 
 export function useTimelineDrop(options: Options) {
@@ -206,7 +253,17 @@ export function useTimelineDrop(options: Options) {
     setError(null);
     try {
       if (drag.source === "files" && paths) {
-        await importAndPlace(paths, project, state, hit.preview.landing, placement, call, current, setError);
+        await importAndPlace(
+          paths,
+          project,
+          state,
+          hit.preview.landing,
+          placement,
+          call,
+          current,
+          setError,
+          context.preset === "fcp" ? { pins: context.pins, override: context.override.current } : undefined,
+        );
       } else if (drag.source === "card" && hit.ops) {
         await call("edit", {
           project: state.project,
@@ -239,6 +296,7 @@ export function useTimelineDrop(options: Options) {
       const card = element.closest<HTMLElement>("[data-media-id]");
       const id = card?.dataset.mediaId;
       if (!card || !id || (element.closest("button,input,select,textarea,a") ?? card) !== card) return;
+      if (card.hasAttribute("data-media-filmstrip") && !element.closest("[data-media-drag-range]")) return;
       cardPointer.current = {
         origin: eventPoint(event),
         pointerId: event.pointerId,
@@ -300,6 +358,10 @@ export function useTimelineDrop(options: Options) {
       event.stopPropagation();
     };
     const modifiers = (event: KeyboardEvent) => {
+      const held = event.type === "keydown";
+      if (active.current && connectionOverrideKey(event)) latest.current.override.current = held;
+      if (active.current && event.key.toLowerCase() === "p") latest.current.position.current = held;
+      if (!held && event.key.toLowerCase() === "p") latest.current.position.current = false;
       if (event.key === "Escape" && (active.current || cardPointer.current)) {
         event.preventDefault();
         cancel();
@@ -358,8 +420,10 @@ export function useTimelineDrop(options: Options) {
     };
   }, [identity]);
 
+  const shifts = useSyncExternalStore(preview.subscribe, () => preview.read()?.shifts ?? null);
   return {
     preview,
+    shifts,
     cardPreview,
     error: identity ? error : null,
     handlers: {
@@ -410,7 +474,7 @@ export function DropGhost({
   const preview = useSyncExternalStore(visual.subscribe, visual.read);
   if (!preview || (track && !preview.tracks.includes(track))) return null;
   const { landing, error } = preview;
-  const label = `${timecode(landing.at, project)} · ${landing.mode === "insert" ? "插入" : "覆盖"}`;
+  const label = `${timecode(landing.at, project)} · ${landing.mode === "insert" ? "插入" : preview.overwrite ? "覆盖" : "放置"}`;
   const className = `zc-drop-preview${error ? " is-invalid" : ""}`;
   const style = {
     left: pixelAt(landing.at, scale),
@@ -427,7 +491,10 @@ export function DropGhost({
   const rows = preview.added.length ? preview.added : preview.tracks.length ? [] : [{ top: preview.top, kind: null }];
   return (
     <>
-      <div className="zc-snap-line zc-drop-line" style={{ left: `calc(var(--track-label-w) + ${style.left}px)` }} />
+      <div
+        className={landing.mode === "insert" && !error ? "zc-insert-line zc-drop-line" : "zc-snap-line zc-drop-line"}
+        style={{ left: `calc(var(--track-label-w) + ${style.left}px)` }}
+      />
       {rows.map(({ top, kind }) => (
         <div key={kind ?? "drop"} className="zc-drop-new-track" style={{ top }}>
           <span className={className} style={style}>

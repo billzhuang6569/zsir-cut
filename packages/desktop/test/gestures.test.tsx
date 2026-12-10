@@ -466,7 +466,7 @@ it("drops a long media card grabbed at its center with the ghost and place op at
           op: "place",
           media_id: "med_a",
           video_track: "trk_v1",
-          mode: "insert",
+          mode: "overwrite",
           at: "40s",
           duration: "177s",
         }),
@@ -495,7 +495,7 @@ it("drags the selected media group from a later clip with grab offset and one la
       label: "移动片段",
       base_revision: "revision",
       timeline_id: "timeline",
-      ops: [{ op: "move", mode: "place", clip_ids: ["c1", "c2"], to: "4s" }],
+      ops: [{ op: "move", mode: "place", linked: false, clip_ids: ["c1", "c2"], to: "4s" }],
     }),
   );
   expect(clip.style.opacity).toBe("");
@@ -503,6 +503,8 @@ it("drags the selected media group from a later clip with grab offset and one la
 });
 
 it("previews linked audio at its relative offset and bases to on the earliest linked clip", async () => {
+  preset = "premiere";
+  await act(async () => window.dispatchEvent(new Event("desktop-prefs-changed")));
   const video = project.tracks[0]?.clips[0];
   if (!video) throw new Error("fixture");
   video.occurrence_id = "linked";
@@ -562,6 +564,8 @@ it.each(["重叠 E_VALIDATION", "修订冲突 E_CONFLICT"])(
 );
 
 it("submits a valid cross-track move and blocks disallowed groups", async () => {
+  preset = "premiere";
+  await act(async () => window.dispatchEvent(new Event("desktop-prefs-changed")));
   project.tracks.push({ id: "v2", name: "视频 B", kind: "video", enabled: true, clips: [] });
   await act(render);
   const clip = get('[data-selection-id="c1"]');
@@ -606,7 +610,7 @@ it("shows nearest edge snap distance/line and obeys the toggle during a drag", a
   await pointer(clip, "pointerup", 286, 85);
   expect(call).toHaveBeenCalledWith(
     "edit",
-    expect.objectContaining({ ops: [{ op: "move", mode: "place", clip_ids: ["c1"], to: "99/25s" }] }),
+    expect.objectContaining({ ops: [{ op: "move", mode: "place", linked: false, clip_ids: ["c1"], to: "99/25s" }] }),
   );
 });
 
@@ -646,7 +650,7 @@ it("includes scroll displacement, freezes the gesture revision, and cancels on t
     "edit",
     expect.objectContaining({
       base_revision: "revision",
-      ops: [{ op: "move", mode: "place", clip_ids: ["c1"], to: "4s" }],
+      ops: [{ op: "move", mode: "place", linked: false, clip_ids: ["c1"], to: "4s" }],
     }),
   );
   expect(clip.style.left).toBe("96px");
@@ -661,8 +665,8 @@ it("includes scroll displacement, freezes the gesture revision, and cancels on t
 });
 
 it.each([
-  { x: 480, to: "8s", line: "384px", moved: "384px" },
-  { x: 544, to: "10s", line: "480px", moved: "288px" },
+  { x: 480, to: "6s", line: "288px", moved: "384px" },
+  { x: 544, to: "8s", line: "384px", moved: "288px" },
 ])("inserts at the nearest hovered edge and previews gap closure and pushing: $to", async ({ x, to, line, moved }) => {
   await magneticOn();
   const clip = get('[data-selection-id="c1"]');
@@ -677,7 +681,10 @@ it.each([
   expect(call).toHaveBeenCalledWith(
     "edit",
     expect.objectContaining({
-      ops: [{ op: "move", clip_ids: ["c1"], to, mode: "insert" }],
+      ops: [
+        ...(to === "8s" ? [{ op: "move", clip_ids: ["c2"], to: "6s", mode: "place", linked: false }] : []),
+        { op: "move", clip_ids: ["c1"], to, mode: "place", linked: false },
+      ].sort((a, b) => a.clip_ids[0]?.localeCompare(b.clip_ids[0] ?? "") ?? 0),
     }),
   );
   expect(clip.style.left).toBe("96px");
@@ -693,12 +700,14 @@ it("checks the final release position even without a preceding insert preview", 
   expect(call).toHaveBeenCalledWith(
     "edit",
     expect.objectContaining({
-      ops: [{ op: "move", clip_ids: ["c1"], to: "8s", mode: "insert" }],
+      ops: [{ op: "move", clip_ids: ["c1"], to: "6s", mode: "place", linked: false }],
     }),
   );
 });
 
 it("blocks multiple occurrence groups with the insertion prompt", async () => {
+  preset = "premiere";
+  await act(async () => window.dispatchEvent(new Event("desktop-prefs-changed")));
   await magneticOn();
   const first = project.tracks[0]?.clips[0];
   if (!first) throw new Error("fixture");
@@ -1222,8 +1231,11 @@ it.each([
             clip_id: "c1",
             edge: "out",
             to: "93/25s",
-            ...(tool === "select" ? { ripple, linked: true } : {}),
+            ...(tool === "select" ? { ripple: habit === "fcp" ? false : ripple, linked: habit !== "fcp" } : {}),
           },
+          ...(habit === "fcp" && tool === "select" && ripple
+            ? [{ op: "move", clip_ids: ["c2"], to: "93/25s", mode: "place", linked: false }]
+            : []),
         ],
       }),
     );
@@ -1319,7 +1331,15 @@ it.each([
   await pointer(clip, "pointerup", 296, 85, { metaKey: meta });
   expect(call).toHaveBeenCalledExactlyOnceWith(
     "edit",
-    expect.objectContaining({ ops: [{ op: "trim", clip_id: "c1", edge: "out", to: "113/25s", ripple, linked: true }] }),
+    expect.objectContaining({
+      ops:
+        habit === "fcp" && ripple
+          ? [
+              { op: "move", clip_ids: ["c2"], to: "213/25s", mode: "place", linked: false },
+              { op: "trim", clip_id: "c1", edge: "out", to: "113/25s", ripple: false, linked: false },
+            ]
+          : [{ op: "trim", clip_id: "c1", edge: "out", to: "113/25s", ripple, linked: true }],
+    }),
   );
   expect(prefsUi.magnetic).toBe(magnetic);
 });
@@ -1418,7 +1438,9 @@ it.each([
   expect(call).toHaveBeenCalledExactlyOnceWith(
     "edit",
     expect.objectContaining({
-      ops: [expect.objectContaining({ op: "move", mode })],
+      ops: expect.arrayContaining([
+        expect.objectContaining({ op: "move", mode: habit === "fcp" && magnetic ? "place" : mode }),
+      ]),
     }),
   );
 });
@@ -1476,6 +1498,8 @@ it.each([
   ["audio", false, "目标轨道类型与片段不匹配"],
   ["video", true, "请解锁目标轨道后再移动片段"],
 ] as const)("shows a blocked destination before dropping on a %s track, locked %s", async (kind, locked, reason) => {
+  preset = "premiere";
+  await act(async () => window.dispatchEvent(new Event("desktop-prefs-changed")));
   project.tracks.push({ id: "target", name: "目标", kind, enabled: true, locked, clips: [] });
   await act(render);
   const clip = get('[data-selection-id="c1"]');
@@ -1487,3 +1511,53 @@ it.each([
   await pointer(clip, "pointerup", 240, 165);
   expect(call).not.toHaveBeenCalled();
 });
+
+it.each([false, true])(
+  "reassigns a pin by Control–Option click and respects Override Connections (%s)",
+  async (override) => {
+    const main = project.tracks[0];
+    const first = main?.clips[0];
+    const second = main?.clips[1];
+    if (!main || !first || !second) throw new Error("Missing primary clips");
+    const attached = { ...first, id: "manual-pin", timeline_in: { t: "3s" }, timeline_out: { t: "5s" } };
+    project = {
+      ...project,
+      project_id: `pin-test-${override}`,
+      tracks: [
+        { ...main, clips: [first, { ...second, timeline_in: { t: "4s" }, timeline_out: { t: "6s" } }] },
+        { id: "connected", name: "附属声音", kind: "audio", enabled: true, clips: [attached] },
+      ],
+    };
+    await act(render);
+    await magneticOn();
+    const connection = get('[data-selection-id="manual-pin"]');
+    expect(get('[data-connected-clip="manual-pin"]').dataset.connectionParent).toBe("c1");
+    const clickX = 80 + 216;
+    await pointer(connection, "pointerdown", clickX, 135, { ctrlKey: true, altKey: true });
+    await click(connection, { clientX: clickX, ctrlKey: true, altKey: true });
+    expect(get('[data-connected-clip="manual-pin"]').dataset.connectionParent).toBe("c2");
+    expect(localStorage.getItem(`zcut.connection:${project.project_id}:manual-pin`)).toBe(
+      JSON.stringify({ parent: "c2", offset: "37/25s" }),
+    );
+    expect(host.textContent).toContain("连接点已移至 00:00:04:12");
+    const clip = get('[data-selection-id="c2"]');
+    await pointer(clip, "pointerdown", 80 + 210, 85);
+    if (override) await act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "`", code: "Backquote" })));
+    await pointer(clip, "pointermove", 80 + 100, 85);
+    expect(connection.style.left).toBe(override ? "144px" : "48px");
+    await pointer(clip, "pointerup", 80 + 100, 85);
+    const ops = call.mock.lastCall?.[1].ops;
+    expect(ops).toEqual([
+      { op: "move", clip_ids: ["c1"], to: "4s", mode: "place", linked: false },
+      {
+        op: "move",
+        clip_ids: override ? ["c2"] : ["c2", "manual-pin"],
+        to: override ? "2s" : "1s",
+        mode: "place",
+        linked: false,
+      },
+    ]);
+    await act(() => window.dispatchEvent(new KeyboardEvent("keyup", { key: "`", code: "Backquote" })));
+    localStorage.removeItem(`zcut.connection:${project.project_id}:manual-pin`);
+  },
+);

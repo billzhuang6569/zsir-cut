@@ -91,6 +91,18 @@ async function key(notation: string, target: EventTarget = window) {
 const action = (name: Action) => key(reply().keymap[name] as string);
 const writes = () => call.mock.calls.filter(([verb]) => !verb.startsWith("prefs_"));
 const lastOps = () => writes().at(-1)?.[1].ops;
+const storyMove = (clip_ids: string[], to: string) => ({ op: "move", clip_ids, to, mode: "place", linked: false });
+const storyDelete = (magnetic = true) => [
+  { op: "remove", clip_ids: ["c00", "c10", "c20"], ripple: false, linked: false },
+  ...(magnetic ? [storyMove(["c01", "c11", "c21"], "0s")] : []),
+];
+const storyTrim = (edge: "in" | "out", to: string, downstream: string) => [
+  ...["c00", "c10", "c20"].flatMap((clip_id) => [
+    { op: "trim", clip_id, edge, to, ripple: false, linked: false },
+    ...(edge === "in" ? [storyMove([clip_id], "0s")] : []),
+  ]),
+  storyMove(["c01", "c11", "c21"], downstream),
+];
 async function pointer(target: HTMLElement, type: string, x: number, y = 40, options: MouseEventInit = {}) {
   await act(async () => {
     const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0, ...options });
@@ -175,7 +187,7 @@ it("dispatches palette edits through the same timeline handler, including unboun
   await act(() => render());
   await action("ripple_delete");
   const keyboardRequest = writes()[0]?.[1];
-  expect(keyboardRequest?.ops).toEqual([{ op: "remove", clip_ids: ["c00"], ripple: true }]);
+  expect(keyboardRequest?.ops).toEqual(storyDelete());
 
   overrides = { ripple_delete: null };
   await refresh();
@@ -268,6 +280,10 @@ describe.each(["fcp", "premiere"] as const)("%s merged actions", (value) => {
     if (name === "extend_edit") state = { ...state, selected: [], edit_point: { track_id: "t0", at: "4s" } };
     await act(async () => render());
     await action(name);
+    if (value === "fcp" && (name === "nudge_edit_back" || name === "nudge_edit_fwd")) {
+      expect(writes()).toHaveLength(0);
+      return;
+    }
     const request = writes()[0];
     expect(request?.[1]).toMatchObject({
       author: DESKTOP_AUTHOR,
@@ -283,9 +299,15 @@ describe.each(["fcp", "premiere"] as const)("%s merged actions", (value) => {
         at: "2s",
         linked: false,
       })),
-      trim_start_to_playhead: [{ op: "trim", clip_id: "c00", edge: "in", to: "2s", ripple: true }],
-      trim_end_to_playhead: [{ op: "trim", clip_id: "c00", edge: "out", to: "2s", ripple: true }],
-      ripple_delete: [{ op: "remove", clip_ids: ["c00"], ripple: true }],
+      trim_start_to_playhead:
+        value === "fcp"
+          ? storyTrim("in", "2s", "2s")
+          : [{ op: "trim", clip_id: "c00", edge: "in", to: "2s", ripple: true }],
+      trim_end_to_playhead:
+        value === "fcp"
+          ? storyTrim("out", "2s", "2s")
+          : [{ op: "trim", clip_id: "c00", edge: "out", to: "2s", ripple: true }],
+      ripple_delete: value === "fcp" ? storyDelete() : [{ op: "remove", clip_ids: ["c00"], ripple: true }],
       lift_delete: [{ op: "remove", clip_ids: ["c00"] }],
       nudge_edit_back: [{ op: "move", clip_ids: ["c00"], to: "0s", mode: "insert" }],
       nudge_edit_fwd: [{ op: "move", clip_ids: ["c00"], to: "1/25s", mode: "insert" }],
@@ -301,7 +323,8 @@ describe.each(["fcp", "premiere"] as const)("%s merged actions", (value) => {
   });
   it("shows distinct snap and magnetic icons and tooltips from the merged keymap", async () => {
     const snap = get(`[title="吸附 ${reply().keymap.toggle_snap}"]`);
-    const magnetic = get(`[title="磁性 ${reply().keymap.toggle_magnetic}"]`);
+    const magneticLabel = value === "fcp" ? "位置工具" : "磁性";
+    const magnetic = get(`[title="${magneticLabel} ${reply().keymap.toggle_magnetic}"]`);
     expect(snap).not.toBeNull();
     expect(magnetic).not.toBeNull();
     expect(snap.querySelector("svg")?.innerHTML).not.toBe(magnetic.querySelector("svg")?.innerHTML);
@@ -312,7 +335,7 @@ describe.each(["fcp", "premiere"] as const)("%s merged actions", (value) => {
     overrides = { toggle_snap: "D", toggle_magnetic: null };
     await refresh();
     expect(get('[title="吸附 D"]')).not.toBeNull();
-    expect(get('[title="磁性"]')).not.toBeNull();
+    expect(get(`[title="${magneticLabel}"]`)).not.toBeNull();
   });
   it("dispatches transport, navigation, range, tools, zoom, height and window actions", async () => {
     await action("play_pause");
@@ -366,7 +389,8 @@ describe.each(["fcp", "premiere"] as const)("%s merged actions", (value) => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keyup", { key: "p" }));
     });
-    expect(ui.magnetic).toBe(false);
+    expect(ui.magnetic).toBe(value === "fcp");
+    if (value === "fcp") expect(get(".zc-timeline").dataset.tool).toBe("position");
     await action("toggle_history");
     expect(state.history?.open).toBe(true);
     await action("toggle_history");
@@ -398,6 +422,8 @@ it.each([true, false])(
   "magnetic %s controls move and trim, while named deletes retain their meaning",
   async (magnetic) => {
     ui.magnetic = magnetic;
+    preset = "premiere";
+    await refresh();
     await refresh();
     state.selected = ["c00"];
     await act(async () => render());
@@ -490,6 +516,8 @@ it("does not split a linked group twice or split an unselected track", async () 
 });
 
 it("persists toolbar toggles and reports a failed preference write", async () => {
+  preset = "premiere";
+  await refresh();
   await click(get('[aria-label="磁性"]'));
   expect(call).toHaveBeenCalledWith("prefs_set", { patch: { ui: { magnetic: false } } });
   await click(get('[aria-label="吸附"]'));
@@ -534,6 +562,8 @@ it.each(["fcp", "premiere"] as const)(
 );
 
 it("trims selected linked edges only once and nudges from the earliest linked edge", async () => {
+  preset = "premiere";
+  await refresh();
   state.selected = ["c00", "c10"];
   await act(async () => render());
   await action("trim_start_to_playhead");
@@ -952,19 +982,19 @@ describe("skimmer", () => {
     await action("toggle_skimming");
     await pointer(clip(), "pointermove", 49);
     await action(name);
-    expect(lastOps()).toMatchObject([{ [field]: "1s" }]);
+    expect((lastOps() as unknown[])[0]).toMatchObject({ [field]: "1s" });
     expect(state.playhead).toEqual({ at: "2s" });
     await leave();
     state = { ...state, edit_point: { track_id: "t0", at: "4s" } };
     await act(async () => render());
     await action(name);
-    expect(lastOps()).toMatchObject([{ [field]: "2s" }]);
+    expect((lastOps() as unknown[])[0]).toMatchObject({ [field]: "2s" });
     await pointer(clip(), "pointermove", 49);
     await action("toggle_skimming");
     state = { ...state, edit_point: { track_id: "t0", at: "4s" } };
     await act(async () => render());
     await action(name);
-    expect(lastOps()).toMatchObject([{ [field]: "2s" }]);
+    expect((lastOps() as unknown[])[0]).toMatchObject({ [field]: "2s" });
   });
 
   it("keeps all-track split at the playhead and does not skim during playback", async () => {
@@ -1100,7 +1130,7 @@ it.each(["insert_edit", "overwrite_edit", "append_edit", "connect_edit"] as cons
       }),
     ]);
     const ops = lastOps() as Record<string, unknown>[];
-    expect(ops).toHaveLength(connect ? 3 : 1);
+    expect(ops).toHaveLength(connect ? 3 : name === "insert_edit" ? 5 : 1);
     if (connect) {
       expect(ops.slice(0, 2)).toEqual([
         { op: "add_track", kind: "video", index: 1, id: expect.any(String) },
@@ -1112,8 +1142,8 @@ it.each(["insert_edit", "overwrite_edit", "append_edit", "connect_edit"] as cons
       media_id: "media",
       source_start: "1s",
       duration: "2s",
-      at: connect ? "2s" : name === "append_edit" ? "end" : "1s",
-      mode: connect || name === "overwrite_edit" ? "overwrite" : "insert",
+      at: connect ? "2s" : name === "append_edit" ? "8s" : "1s",
+      mode: "overwrite",
       video_track: connect ? ops[0]?.id : "t0",
       audio_track: connect ? ops[1]?.id : "t1",
     });
@@ -1124,6 +1154,8 @@ it.each(["ripple_delete", "lift_delete"] as const)(
   "deletes a marked interval with %s on unlocked media tracks",
   async (name) => {
     project = { ...project, tracks: project.tracks.map((track, i) => (i === 1 ? { ...track, locked: true } : track)) };
+    preset = "premiere";
+    await refresh();
     state = { ...state, timelineMarks: { in: "1s", out: "3s" } };
     await act(async () => render());
     await action(name);
@@ -1243,6 +1275,8 @@ describe("track heads", () => {
   });
 
   it("uses the selected target for three-point edits and keeps solo in UI state", async () => {
+    preset = "premiere";
+    await refresh();
     project.media = [{ id: "media", kind: "audio", duration: "20s", audio: { sample_rate: "48000", channels: 2 } }];
     state.media = { id: "media", at: "0s", in: "0s", out: "2s" };
     await act(async () => render());
@@ -1371,7 +1405,7 @@ describe("timeline clipboard", () => {
     await act(async () => render());
     await refresh();
     await action("cut");
-    expect(lastOps()).toEqual([{ op: "remove", clip_ids: ["c00"], ...(magnetic ? { ripple: true } : {}) }]);
+    expect(lastOps()).toEqual(magnetic ? storyDelete() : [{ op: "remove", clip_ids: ["c00"] }]);
     await action("paste");
     expect(lastOps()).toEqual(expect.arrayContaining([expect.objectContaining({ op: "place", video_track: "t0" })]));
   });
@@ -1540,16 +1574,26 @@ it.each([
   await act(async () => render());
   await action(name);
   expect(get(".zc-seam.is-selected").dataset.side).toBe(side);
-  const extra = op === "trim" ? { ripple: true } : {};
+  const expected = (to: string) => {
+    if (op === "roll") return [{ op, clip_id, edge, to }];
+    const ids = edge === "out" ? ["c00", "c10", "c20"] : ["c01", "c11", "c21"];
+    const trims = ids.flatMap((id) => [
+      { op: "trim", clip_id: id, edge, to, ripple: false, linked: false },
+      ...(edge === "in" ? [storyMove([id], "4s")] : []),
+    ]);
+    if (edge === "in") return trims;
+    const downstream = storyMove(["c01", "c11", "c21"], to);
+    return to === "99/25s" ? [...trims, downstream] : [downstream, ...trims];
+  };
   await action("nudge_edit_back");
-  expect(lastOps()).toEqual([{ op, clip_id, edge, to: "99/25s", ...extra }]);
+  expect(lastOps()).toEqual(expected("99/25s"));
   state.edit_point = { ...state.edit_point, track_id: "t0", at: "4s" };
   await act(async () => render());
   await action("nudge_edit_fwd10");
-  expect(lastOps()).toEqual([{ op, clip_id, edge, to: "22/5s", ...extra }]);
+  expect(lastOps()).toEqual(expected("22/5s"));
 });
 
-it("selects a gap across tracks, ignores lift, and closes gaps through the keyboard and menu", async () => {
+it("selects a primary gap, ignores lift, and closes gaps through the keyboard and menu", async () => {
   project = {
     ...project,
     tracks: project.tracks.map((track) => ({
@@ -1560,22 +1604,22 @@ it("selects a gap across tracks, ignores lift, and closes gaps through the keybo
   await act(async () => render());
   const gap = get('.zc-gap[data-gap="3s"]');
   await click(gap);
-  expect(host.querySelectorAll('.zc-gap[aria-pressed="true"]')).toHaveLength(3);
+  expect(host.querySelectorAll('.zc-gap[aria-pressed="true"]')).toHaveLength(1);
   await action("lift_delete");
   expect(writes()).toHaveLength(0);
   await action("ripple_delete");
-  expect(lastOps()).toEqual([{ op: "remove_span", range: { start: "3s", duration: "1s" }, ripple: true }]);
+  expect(lastOps()).toEqual([storyMove(["c01", "c11", "c21"], "3s")]);
   await pointer(gap, "contextmenu", 160);
   const buttons = host.querySelectorAll<HTMLButtonElement>(".zc-timeline-menu button");
   expect([...buttons].map((button) => button.textContent)).toEqual(["合拢这段空隙", "合拢全部空隙"]);
   await click(buttons[0] as HTMLButtonElement);
-  expect(lastOps()).toEqual([{ op: "remove_span", range: { start: "3s", duration: "1s" }, ripple: true }]);
+  expect(lastOps()).toEqual([storyMove(["c01", "c11", "c21"], "3s")]);
   await pointer(gap, "contextmenu", 160);
   await click(get(".zc-timeline-menu button:last-child"));
-  expect(lastOps()).toEqual([{ op: "close_gaps" }]);
+  expect(lastOps()).toEqual([storyMove(["c01", "c11", "c21"], "3s")]);
   expect(commandBlockReason("close_all_gaps")).toBeNull();
   await act(async () => expect(runEditorCommand("close_all_gaps")).toBe(true));
-  expect(lastOps()).toEqual([{ op: "close_gaps" }]);
+  expect(lastOps()).toEqual([storyMove(["c01", "c11", "c21"], "3s")]);
 });
 
 it("edits, drags, deletes and jumps to review markers", async () => {
@@ -1641,7 +1685,7 @@ describe("timeline editing controls", () => {
     try {
       await click(get(".zc-track-view button:last-child"));
       expect(get(".zc-track-view button:last-child").getAttribute("aria-pressed")).toBe("true");
-      expect(lanes()).toEqual(["t0", "cover", "caption"]);
+      expect(lanes()).toEqual(["cover", "t0", "caption"]);
       expect(mix.mock.lastCall?.[0]).toEqual(spans);
       expect(spans?.some((span) => span.clip.id === "c10")).toBe(true);
       expect(project).toEqual(before);
@@ -1649,9 +1693,9 @@ describe("timeline editing controls", () => {
       expect(call.mock.calls.some(([verb]) => verb === "edit" || verb === "prefs_set")).toBe(false);
       await act(async () => root.render(null));
       await act(async () => render());
-      expect(lanes()).toEqual(["t0", "cover", "caption"]);
+      expect(lanes()).toEqual(["cover", "t0", "caption"]);
       await click(get(".zc-track-view button:first-child"));
-      expect(lanes()).toEqual(["t0", "cover", "t1", "t2", "caption"]);
+      expect(lanes()).toEqual(["cover", "t0", "t1", "t2", "caption"]);
     } finally {
       localStorage.removeItem("zcut.timelineView");
     }
@@ -1700,7 +1744,7 @@ describe("timeline editing controls", () => {
     await click(get('[aria-label="波纹删除"]'));
     expect(writes()).toHaveLength(2);
     const request = writes()[1]?.[1];
-    expect(request?.ops).toEqual([{ op: "remove", clip_ids: ["c00"], ripple: true }]);
+    expect(request?.ops).toEqual(storyDelete());
     await action("ripple_delete");
     expect(writes()[2]?.[1].ops).toEqual(request?.ops);
     readOnly = true;
@@ -1752,4 +1796,17 @@ describe("timeline editing controls", () => {
     expect(get(".zc-picture .zc-preview-guides")).toBeNull();
     expect(writes()).toHaveLength(0);
   });
+});
+
+it("toggles selected clips with V and changes the FCP tool with P and A, without changing preferences", async () => {
+  state = { ...state, selected: ["c00", "c10"] };
+  await act(render);
+  await key("V");
+  expect(lastOps()).toEqual(["c00", "c10"].map((clip_id) => ({ op: "set_clip", clip_id, enabled: false })));
+  await key("P");
+  expect(get(".zc-timeline").dataset.tool).toBe("position");
+  expect(ui.magnetic).toBe(true);
+  await key("A");
+  expect(get(".zc-timeline").dataset.tool).toBe("select");
+  expect(call.mock.calls.some(([verb]) => verb === "prefs_set")).toBe(false);
 });

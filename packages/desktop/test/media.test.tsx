@@ -533,7 +533,7 @@ it("rejects an incompatible lane, then cancels a new-track preview with Escape",
     const [, request] = h.call.mock.calls[0] ?? [];
     const [addTrack, place] = request?.ops as Record<string, unknown>[];
     expect(addTrack).toMatchObject({ op: "add_track", kind: "audio", index: 1 });
-    expect(place).toMatchObject({ op: "place", audio_track: addTrack?.id, mode: "insert" });
+    expect(place).toMatchObject({ op: "place", audio_track: addTrack?.id, mode: "overwrite" });
     expect(place).not.toHaveProperty("video_track");
   } finally {
     await h.close();
@@ -654,7 +654,7 @@ it("imports Finder paths in payload order on the AI tab and commits one edit aft
     expect(timeline.querySelector(".zc-drop-preview")).toBeNull();
     await act(async () => nativeDrop({ type: "over", position: { ...position, y: 500 } }));
     expect(timeline.querySelector('[data-track-id="video_top"] .zc-drop-preview')).not.toBeNull();
-    expect(timeline.querySelector<HTMLElement>(".zc-drop-line")?.style.left).toContain("96px");
+    expect(timeline.querySelector<HTMLElement>(".zc-drop-line")?.style.left).toContain("99.84px");
     await act(async () => nativeDrop({ type: "over", position }));
     expect(timeline.querySelector(".zc-drop-new-track")?.textContent).toContain("00:00:02:00");
     await act(async () => nativeDrop({ type: "leave" }));
@@ -1279,4 +1279,94 @@ it("keeps search and view controls visible above the media grid with scoped info
   await h.select();
   expect(h.container.querySelector(".zc-media-info.zc-panel-body .zc-field input[aria-label='注释']")).not.toBeNull();
   await h.close();
+});
+
+it("expands filmstrips from the keyboard, skims the source, marks ranges, and drags only the yellow selection", async () => {
+  const h = await mount(true);
+  try {
+    await h.select();
+    const compact = h.container.querySelector<HTMLButtonElement>(".zc-media-card");
+    if (!compact) throw new Error("Missing compact card");
+    await act(async () =>
+      compact.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "+",
+          code: "Equal",
+          metaKey: true,
+          shiftKey: true,
+          bubbles: true,
+        }),
+      ),
+    );
+    expect(h.container.querySelector('[aria-label="当前胶片比例"]')?.textContent).toBe("30 秒/格");
+    const film = h.container.querySelector<HTMLElement>(".zc-filmstrip");
+    const cell = film?.querySelector<HTMLElement>("[data-film-start]");
+    const title = film?.querySelector("button");
+    if (!cell || !title) throw new Error("Missing filmstrip cell");
+    vi.spyOn(cell, "getBoundingClientRect").mockReturnValue({ left: 0, width: 120 } as DOMRect);
+    await pointer(cell, "pointermove", { clientX: 24, buttons: 0 });
+    expect(h.state().media?.at).toBe("2s");
+    expect(cell.querySelector("output")?.textContent).toBe("01:00:02:00");
+    const press = (target: Element, key: string) =>
+      act(async () => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      });
+    await press(title, "i");
+    await pointer(cell, "pointermove", { clientX: 72, buttons: 0 });
+    await press(title, "o");
+    expect(h.state().media).toMatchObject({ in: "2s", out: "6s" });
+    await press(title, "x");
+    expect(h.state().media).toMatchObject({ in: "0s", out: "10s" });
+    await act(async () =>
+      title.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "x",
+          code: "KeyX",
+          altKey: true,
+          bubbles: true,
+        }),
+      ),
+    );
+    expect(h.state().media).toMatchObject({ in: null, out: null });
+
+    await pointer(cell, "pointerdown", { clientX: 24 });
+    await pointer(cell, "pointermove", { clientX: 72 });
+    await pointer(cell, "pointerup", { clientX: 72 });
+    expect(h.state().media).toMatchObject({ in: "2s", out: "6s" });
+    expect(cell.querySelectorAll("[data-range-edge]")).toHaveLength(2);
+    const handle = cell.querySelector('[data-range-edge="out"]');
+    if (!handle) throw new Error("Missing range handle");
+    await pointer(handle, "pointerdown", { clientX: 72 });
+    await pointer(handle, "pointermove", { clientX: 60 });
+    await pointer(handle, "pointerup", { clientX: 60 });
+    expect(h.state().media).toMatchObject({ in: "2s", out: "5s" });
+
+    const timeline = dropGeometry(h.container);
+    const range = cell.querySelector("[data-media-drag-range]");
+    if (!range) throw new Error("Missing selected range");
+    await pointer(range, "pointerdown", { clientX: 36 });
+    const landing = { clientX: 236, clientY: 249 };
+    await pointer(range, "pointermove", landing);
+    expect(timeline.querySelector(".zc-insert-line")).not.toBeNull();
+    await pointer(range, "pointerup", landing);
+    expect(h.call).toHaveBeenLastCalledWith(
+      "edit",
+      expect.objectContaining({
+        ops: [expect.objectContaining({ op: "place", source_start: "2s", duration: "3s", video_track: "video_top" })],
+      }),
+    );
+    await act(async () =>
+      title.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "-",
+          code: "Minus",
+          metaKey: true,
+          bubbles: true,
+        }),
+      ),
+    );
+    expect(h.container.querySelector(".zc-media-card")).not.toBeNull();
+  } finally {
+    await h.close();
+  }
 });

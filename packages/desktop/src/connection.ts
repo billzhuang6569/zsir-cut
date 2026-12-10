@@ -8,6 +8,7 @@ import { updateMediaCache } from "./media-cache.js";
 import type { UiState as DesktopUiState } from "./state.js";
 import type { PreviewData, TimelineView, TranscriptView } from "./timeline.js";
 export interface ProjectView extends TimelineView, PreviewData {
+  project_id?: string;
   historyBatches?: string[];
   name: string;
   revision: { id: string; seq: number };
@@ -113,11 +114,11 @@ export function connectHost(
     if (!path) return;
     try {
       const brief = (await call("inspect", { project: path, view: "brief" })) as {
-        project: Pick<ProjectView, "name" | "revision">;
+        project: Pick<ProjectView, "name" | "revision"> & { id?: string };
         transcripts: { id: string }[];
       };
       if (current !== refreshSequence) return;
-      const { name, revision } = brief.project;
+      const { id: projectId, name, revision } = brief.project;
       const snapshot = { project: path, at_revision: revision.id };
       const [timeline, preview, transcripts] = await Promise.all([
         call("inspect", { ...snapshot, view: "timeline" }) as Promise<TimelineView>,
@@ -137,7 +138,15 @@ export function connectHost(
           }),
         ),
       ]);
-      if (current === refreshSequence) handlers.project(path, { ...timeline, ...preview, transcripts, name, revision });
+      if (current === refreshSequence)
+        handlers.project(path, {
+          ...timeline,
+          ...preview,
+          transcripts,
+          name,
+          revision,
+          ...(projectId && { project_id: projectId }),
+        });
     } catch (error) {
       if (current === refreshSequence) throw error;
     }

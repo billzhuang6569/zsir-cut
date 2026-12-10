@@ -8,6 +8,7 @@ export function TrackHead({
   track,
   index,
   badge,
+  primary = false,
   blocked,
   carrier,
   target,
@@ -20,6 +21,7 @@ export function TrackHead({
   track: TrackView;
   index: number;
   badge: string;
+  primary?: boolean;
   blocked: boolean;
   carrier: boolean;
   target: boolean;
@@ -96,6 +98,11 @@ export function TrackHead({
         <span className="zc-track-badge" aria-hidden="true">
           {badge}
         </span>
+        {primary && (
+          <span className="zc-primary-badge" title="主故事情节">
+            主线
+          </span>
+        )}
         {name === null ? (
           <button
             ref={nameButton}

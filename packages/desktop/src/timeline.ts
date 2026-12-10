@@ -181,7 +181,7 @@ export function pointerTime(pixels: number, scale: number, rate: string): string
   );
   return frameTime(floor(add(mul(time, parseRational(rate)), rational(1n, 2n))), rate);
 }
-export function timecode(at: string, timeline: TimelineView) {
+export function timecode(at: string, timeline: Pick<TimelineView, "edit_rate" | "start_timecode" | "drop_frame">) {
   return frameToTimecode(
     frameAt(at, timeline.edit_rate),
     timeline.edit_rate,

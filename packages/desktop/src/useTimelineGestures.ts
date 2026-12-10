@@ -15,6 +15,7 @@ import {
 } from "react";
 import type { UiState } from "../../app-host/src/ui.js";
 import type { ProjectView } from "./connection.js";
+import { connectionOverrideKey } from "./editorShortcuts.js";
 import { pixelAt, scrollTimelineEdge, seekTarget } from "./timeline.js";
 
 type Position = { x: number; y: number };
@@ -64,6 +65,7 @@ export function useTimelineGestures({
   const session = useRef<Session | null>(null);
   const edgeFrame = useRef<number | null>(null);
   const positionKey = useRef(false);
+  const overrideConnections = useRef(false);
   const suppressClick = useRef(false);
   const pointer = useRef<Position | null>(null);
   const pendingScroll = useRef<number | null>(null);
@@ -127,7 +129,6 @@ export function useTimelineGestures({
     setBox(null);
     if (cancelled) active.cancel?.();
     else if (event) active.end?.(event, active.moved);
-    positionKey.current = false;
     if (active.element.hasPointerCapture?.(active.pointerId)) active.element.releasePointerCapture(active.pointerId);
   };
   useEffect(() => {
@@ -138,6 +139,16 @@ export function useTimelineGestures({
       }
     };
     const modifiers = (event: KeyboardEvent) => {
+      const held = event.type === "keydown";
+      if (
+        connectionOverrideKey(event) &&
+        (!held ||
+          (!(event.target instanceof Element && event.target.closest("input, textarea, [contenteditable=true]")) &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.altKey))
+      )
+        overrideConnections.current = held;
       const active = session.current;
       if (!active) return;
       if (
@@ -146,11 +157,15 @@ export function useTimelineGestures({
         (event.type === "keyup" || (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey))
       ) {
         positionKey.current = event.type === "keydown";
-      } else if (!["Meta", "Alt"].includes(event.key)) return;
+      } else if (!["Meta", "Alt"].includes(event.key) && !connectionOverrideKey(event)) return;
       active.last = { ...active.last, altKey: event.altKey, metaKey: event.metaKey };
       if (active.moved) active.move?.(active.last);
     };
-    const blur = () => finish(true);
+    const blur = () => {
+      overrideConnections.current = false;
+      positionKey.current = false;
+      finish(true);
+    };
     window.addEventListener("blur", blur);
     window.addEventListener("keydown", keydown);
     window.addEventListener("keydown", modifiers);
@@ -311,6 +326,7 @@ export function useTimelineGestures({
   return {
     scroller,
     positionKey,
+    overrideConnections,
     retainedElement: () => {
       const focused = document.activeElement;
       return (
@@ -323,6 +339,7 @@ export function useTimelineGestures({
     select,
     handlers: {
       onPointerDown(event: PointerEvent<HTMLElement>) {
+        suppressClick.current = false;
         const target = event.target as Element;
         if (
           target.closest("input,textarea,select,[contenteditable=true],.zc-seam,.zc-ruler,.zc-playhead,.zc-track-name")
@@ -330,6 +347,7 @@ export function useTimelineGestures({
           return;
         const clip = target.closest<HTMLElement>(".zc-clip");
         if (clip) {
+          if (event.ctrlKey && event.altKey) return;
           start(event, clipDrag?.(event, clip) ?? {}, clip);
           return;
         }

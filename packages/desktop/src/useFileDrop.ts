@@ -1,6 +1,15 @@
 import type { ProjectView } from "./connection.js";
 import { DESKTOP_AUTHOR } from "./connection.js";
-import { type DropTarget, type PlaceMode, type Placement, placeMedia, placementKinds } from "./media.js";
+import { resolveConnections } from "./fcpStoryline.js";
+import {
+  type DropTarget,
+  type PlaceMode,
+  type Placement,
+  placeMedia,
+  placementKinds,
+  type StorylinePlacement,
+  storylinePlacement,
+} from "./media.js";
 import type { UiState } from "./state.js";
 import { add, type MediaView, parseRational, printRational } from "./timeline.js";
 import { fileName, orderedPaths } from "./timelineDrop.js";
@@ -22,6 +31,7 @@ export async function importAndPlace(
   call: Call,
   current: () => boolean,
   report: (message: string | null) => void,
+  storyline?: StorylinePlacement,
 ) {
   const failures: string[] = [];
   const named = (path: string, error: unknown) => {
@@ -65,12 +75,24 @@ export async function importAndPlace(
       const { target, mode } = landing;
       const primary = placementKinds(entity, placement)[0];
       const gapTrack = "index" in target && primary ? gapTracks.get(primary) : undefined;
-      const plan = placeMedia(view, entity, state, at, {
+      const piece = placeMedia(view, entity, state, at, {
         target: gapTrack ? { track: gapTrack } : target,
         placement,
+        preservePrimary: !!storyline,
         mode,
         pairs,
       });
+      const story = storyline
+        ? storylinePlacement(
+            view,
+            piece,
+            { ...storyline, pins: resolveConnections(view, storyline.pins) },
+            mode === "overwrite" &&
+              "track" in target &&
+              view.tracks.find((track) => track.kind === "video")?.id === target.track,
+          )
+        : null;
+      const plan = story ?? piece;
       if ("error" in plan) throw new Error(plan.error);
       if ("index" in target && !gapTrack) {
         for (const track of plan.added) {
@@ -81,10 +103,19 @@ export async function importAndPlace(
         pairs.set(plan.op.video_track, plan.op.audio_track);
         pairs.set(plan.op.audio_track, plan.op.video_track);
       }
-      ops.push(...plan.added, plan.op);
+      ops.push(...(story && "ops" in story ? story.ops : [...plan.added, plan.op]));
       placed.push(path);
       at = printRational(add(parseRational(at, true), parseRational(plan.op.duration, true)), true);
-      view = { ...view, tracks: plan.tracks };
+      view = {
+        ...view,
+        tracks:
+          story && "shifts" in story
+            ? plan.tracks.map((track) => ({
+                ...track,
+                clips: track.clips.flatMap((clip) => story.shifts.get(clip.id) ?? [clip]),
+              }))
+            : plan.tracks,
+      };
     } catch (error) {
       failures.push(named(path, error));
     }

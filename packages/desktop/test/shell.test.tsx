@@ -266,7 +266,12 @@ it("opens the project through inspect and receives UI commands", async () => {
     expect(container.querySelector('[aria-label="菜单栏"]')?.textContent).toContain(`r${fixture.revision.seq}`);
     expect(
       [...container.querySelectorAll(".zc-track .zc-track-name")].map((node) => node.getAttribute("aria-label")),
-    ).toEqual(fixture.timelines[0].tracks.map((track: { name: string }) => track.name));
+    ).toEqual(
+      [
+        ...fixture.timelines[0].tracks.filter((track: { kind: string }) => track.kind === "video").reverse(),
+        ...fixture.timelines[0].tracks.filter((track: { kind: string }) => track.kind !== "video"),
+      ].map((track: { name: string }) => track.name),
+    );
     const rail = container.querySelector('[aria-label="图标栏"]');
     expect([...(rail?.querySelectorAll('[role="tab"]') ?? [])].map((node) => node.textContent)).toEqual([
       "AI",
