@@ -1,6 +1,6 @@
 # Zsircut v2.0 架构重塑开发基线（Development Baseline）
 
-> 状态：已定基线 · 2026-12-09  
+> 状态：已定基线 · 2026-12-10（修订：保持现有 `packages/desktop` 前端线，壳迁 Electron，外科手术式整合 WeftCut 剪辑与素材底座）  
 > 基线起点：`main` @ `5e86f9b`  
 > 重构集成分支：`v2-rebuild`（全部重构任务以单卡单 PR 合入本分支，验收达标后整体合回 `main`）
 
@@ -37,9 +37,9 @@
 - 保留源文件的 MIT 版权头，在 `THIRD_PARTY_NOTICES.md` 记录来源仓库与锁定 commit SHA。
 - **本轮不吸收**：WeftCut 的 `.wcpr` 数据模型与 mutator、Go CLI、Motif 动效（后续按需另行评估）、复杂特效/嵌套；**不引入** HyperFrames。
 
-### 2.2 Electron 跨平台壳 + 原生媒体层（取代 Tauri）
-- 站在 **macOS + Windows 易开发、易用、体验一致** 的角度，采用 Electron 替代 Tauri（待发 ADR 取代 ADR-0016）。
-- 统一 Chromium 渲染与 WebCodecs，使用 Electron 内置 Node 与 `safeStorage` 跨平台密钥存储，消除 WKWebView / WebView2 差异与独立宿主进程管理负担。
+### 2.2 Electron 跨平台壳 + 原生媒体层（取代 Tauri，承载现有前端）
+- 站在 **macOS + Windows 易开发、易用、体验一致** 的角度，采用 Electron 替代 Tauri（待发 ADR 取代 ADR-0016），并将**现有 `packages/desktop` 前端直接迁入 Electron 渲染进程运行**。
+- 统一 Chromium 渲染与 WebCodecs，使用 Electron 内置 Node 与 `safeStorage` 跨平台密钥存储，消除 WKWebView / WebView2 差异与独立宿主进程管理负担，让 WeftCut 的播放引擎、时间线与原生媒体能力可直接整合进现有前端。
 - 保留 WeftCut 的 Rust `napi-rs` 解码/波形/缩略图能力，**严格隔离许可证边界**：
   - 应用自有代码与 TS/Rust 依赖仅允许 MIT / Apache-2.0 / BSD / ISC（延续 `AGENTS.md` 硬规则 6）；
   - LGPL FFmpeg 仅以**可替换动态库**形式供 `napi-rs` 进程内解码使用，严禁静态链接；
@@ -92,16 +92,17 @@
 - 现有 `chapters`（章节标记）统一收敛为 **Content Graph 的顶层节点投影**，不并存两套内容结构数据。
 - 前端渲染采用 **React Flow（MIT）+ dagre / d3-hierarchy（MIT/ISC）**；禁止引入 `elkjs`（EPL-2.0，不符合许可证规则）。
 
-### 2.8 UI 高保真 Artifact 先行与团队分工（方案 A）
-- **提前定稿再开发**：不走「先拼丑界面、R6 后再返工」路线。在 R0 阶段**并行启动高保真交互 HTML Artifact 设计**，由 Bill 审阅确认视觉方向、布局结构与 Design System，随后前端与后端**带着已定稿的设计稿与 Spec** 同步开发。
-- **尊重底层组件槽位**：HTML Artifact 必须基于 WeftCut 时间线/预览组件的真实能力槽位进行布局与换肤设计，确保设计稿 100% 可落地复用 WeftCut 高性能引擎。
-- **团队分工（延续 ADR-0009 / ADR-0012，明确前端合同）**：
+### 2.8 保持现有前端线 + 外科手术式整合 WeftCut 剪辑模块与团队分工（方案 A）
+- **保持现有 `packages/desktop` 前端主线**：保留现有 Zsircut 的整体布局、Design System v3（`design/tokens.json`）及已磨合好的外围工作区（Agent 对话、AI 动态、字幕、配音、导出/交接弹窗等），**不做全套前端推倒重画**。
+- **聚焦外科手术式替换**：仅将现有最弱的传统剪辑基础设施——手写 `TimelinePreview.tsx`（3473 行）、MSE 代理预览播放、素材库/缩略图/波形缓存——替换为从 WeftCut 吸收的成熟模块（多轨时间线 A/B Roll & All Tracks、PixiJS + WebCodecs 实时播放、Reference-in-place 素材管理），并套用现有 Design System v3 配色变量保持视觉统一。
+- **增量面板按需出交互稿**：仅对新增功能区（内容思维导图、镜头切点面板、AI Diff/Changes、NLE 导回冲突处理）在开发前产出轻量 HTML Artifact 或交互规格，严格沿用现有 v3 设计变量；大范围视觉重设计留待后续单独规划。
+- **团队分工（延续 ADR-0009 / ADR-0012）**：
 
 | 角色 | 职责范围 | 交付物 |
 |---|---|---|
-| **Bill** | 产品决策、HTML Artifact 视觉/交互定稿、真机剪辑手感与 NLE 实机验收 | 关键决策签字、设计稿批准、真实测试素材与实机反馈 |
-| **统筹与设计侧（Claude / Antigravity）** | 架构设计、Spec 与 ADR、`docs/rebuild/` 维护、**高保真可交互 HTML Artifact 与 Design System**、面板交互规格、单卡拆分、PR 审查、独立验收与回归 Fixture | 定稿 HTML Artifact、Spec/ADR、单 PR 任务卡、验收记录 |
-| **实现侧（Codex）** | **全部生产代码实现**：后端（Core / Actor / Media / Native / Providers / Exporters）按 Spec 实现；前端（React/TS 组件与样式）严格按定稿 HTML Artifact 还原；单元测试、Golden 与 E2E | 一卡一 PR（合入 `v2-rebuild`），附完整测试与 PR 五要素 |
+| **Bill** | 产品决策、增量交互稿确认、真机剪辑手感与 NLE 实机验收 | 关键决策签字、增量界面确认、真实测试素材与实机反馈 |
+| **统筹与设计侧（Claude / Antigravity）** | 架构设计、Spec 与 ADR、`docs/rebuild/` 维护、增量面板交互稿与嵌入规格、单卡拆分、PR 审查、独立验收与回归 Fixture | Spec/ADR、增量交互规格、单 PR 任务卡、验收记录 |
+| **实现侧（Codex）** | **全部生产代码实现**：Electron 壳迁移、Core Actor、WeftCut 时间线/预览/素材模块整合、Providers、Exporters、前端增量面板接入、单元测试、Golden 与 E2E | 一卡一 PR（合入 `v2-rebuild`），附完整测试与 PR 五要素 |
 
 ---
 
@@ -116,7 +117,8 @@
 | `packages/cli` & `packages/mcp` | 无头 CLI 与 Stdio MCP，已接入 `TOOL_DOCS` 与对等测试 | **保留**；维持零 Electron 依赖的无头运行与 CLI/MCP 对等红线 |
 | `tools/acceptance/` | 含 `agent-evals/run.mjs`（10 条用例，支持 Claude Code / Codex）、`otio_readback.py`、`xmeml_readback.py`、`fcpxml_dtd.sh`、`edit_fuzz.py` 等 | **保留并扩充**；扩展 Agent 评测集到 20+ 条，吸收 WeftCut 媒体 Conformance / Playwright E2E |
 | `packages/app-host` | WebSocket 宿主 + 桌面 MCP，包含大量已踩坑的工程防坑资产（系统代理透传、Finder 启动 PATH、权限审批门禁、Agent 安装管理、电池策略、Windows 路径容错） | **逻辑拆解迁入 Electron 主进程服务层**；保留全部非 UI 回归测试，禁止老坑回归 |
-| `packages/desktop` & `apps/desktop-tauri` | Tauri 2 + React 18 手写时间线（`TimelinePreview.tsx` 3473 行）与 MSE 代理播放 | **待替代淘汰**；仅在对应能力被新架构覆盖并通过回归测试后逐步移除 |
+| `packages/desktop` | 现有 React 前端、Design System v3（`design/tokens.json`）、Agent 对话/AI 动态/字幕/配音/导出等工作区，以及手写时间线（`TimelinePreview.tsx` 3473 行）与 MSE 代理播放 | **前端主线保留并迁入 Electron 渲染进程**；仅内部外科手术式替换 `TimelinePreview.tsx`、MSE 预览与素材库为 WeftCut 模块，再增量接入导图/镜头/Diff 面板 |
+| `apps/desktop-tauri` | Tauri 2 桌面窗口壳 | **待替代淘汰**；由 Electron 壳替代，仅在 Electron 壳覆盖并通过回归测试后移除 |
 | `workers/asr` | Python 3.13 + MLX 本地 Qwen3-ASR worker | **淘汰**；替换为 TypeScript `SpeechProvider`（外部 API），彻底移除 Python 打包链 |
 
 ---
@@ -127,13 +129,13 @@
 
 | 职责模块 | Zsircut 现有实现 | WeftCut 实现 | 决策 | 迁移方式 |
 |---|---|---|---|---|
-| 桌面壳与跨平台打包 | Tauri 2（`apps/desktop-tauri`） | Electron + `electron-vite` | **采用 WeftCut** | 吸收并清理无关功能；同步打通 macOS + Windows 构建打包 |
+| 桌面壳与跨平台打包 | Tauri 2（`apps/desktop-tauri`） | Electron + `electron-vite` | **采用 WeftCut** | 吸收 Electron 壳并承载现有 `packages/desktop` 渲染进程；同步打通 macOS + Windows 构建打包 |
 | 主进程宿主与 IPC | `packages/app-host`（WS + MCP） | Electron Main + Project Actor + IPC | **融合** | 以 Electron Main Single-Writer Actor 托管 `packages/core`，迁入 `app-host` 已有服务与防坑逻辑 |
 | 工程模型与写路径 | `packages/core`（有理数、稳定 ID、33 动词） | `.wcpr` 模型与 µs mutator | **保留 Zsircut** | 移除 WeftCut 模型与持久化，建立 Core → 引擎单向纯函数投影 |
 | 历史、撤销与检查点 | Revisions / Turn Undo / 工程级决定 | Snapshot History / Checkpoints / Diff / Tacks | **融合** | 统一走 Zsircut 修订日志模型，吸收 WeftCut 的 Diff/Checkpoint 展示能力 |
-| 多轨时间线交互 | `TimelinePreview.tsx`（3.5k 行） | A/B Roll + All Tracks + 吸附/裁剪/波形/缩略图 | **采用 WeftCut** | 消费 Core 投影快照；高频拖拽走 Ephemeral 临时态，松手提交 `edit`；按定稿 Artifact 换肤 |
-| 实时预览与音频混音 | MSE 分段代理缓存 | PixiJS（WebGPU/WebGL）+ WebCodecs + 音频主时钟 | **采用 WeftCut** | 消费单向投影；验证字幕叠层一致性与 `time_map` 降级表现 |
-| 原生媒体解码与缓存 | FFmpeg 子进程 | Rust `napi-rs` + LGPL FFmpeg 动态库 | **采用 WeftCut** | 改造成 Reference-in-place 与独立缓存目录；双平台构建纳入 CI |
+| 多轨时间线交互 | `TimelinePreview.tsx`（3.5k 行） | A/B Roll + All Tracks + 吸附/裁剪/波形/缩略图 | **采用 WeftCut** | 嵌入现有 `packages/desktop` 替换 `TimelinePreview.tsx`；消费 Core 投影快照，高频拖拽走 Ephemeral 临时态，松手提交 `edit`；套用现有 v3 配色 |
+| 实时预览与音频混音 | MSE 分段代理缓存 | PixiJS（WebGPU/WebGL）+ WebCodecs + 音频主时钟 | **采用 WeftCut** | 嵌入现有 `packages/desktop` 替换 MSE 预览；消费单向投影；验证字幕叠层一致性与 `time_map` 降级表现 |
+| 素材管理与缓存 | 基础素材列表 + FFmpeg 子进程 | 完整素材池 + Rust `napi-rs` + LGPL FFmpeg 动态库 | **采用 WeftCut（改造）** | 吸收 WeftCut 素材管理、缩略图、波形与原生解码，改造为 Reference-in-place 与独立缓存目录后整合进现有 `packages/desktop` |
 | 语音识别与说话人 | `workers/asr`（Python MLX）+ 火山极速版桩 | whisper.cpp / FunASR | **新建 Provider** | 纯 TypeScript `SpeechProvider`，一期接豆包语音 API，移除本地模型与 Python |
 | 字幕语义与渲染 | 源时间投影 + 语义断句 + 名词库 + `@napi-rs/canvas` 叠层 | Text Layer 渲染 | **融合** | Zsircut 管语义与源时间投影，WeftCut Text Layer 负责实时预览渲染并对齐导出视觉 |
 | AI 配音 | Fish Audio（`core/src/fish-audio.ts`） | 内置语音工具 | **保留 Zsircut** | 抽象 `VoiceProvider` 接口，一期只接 Fish Audio，落轨绑定字幕 Cue |
@@ -142,7 +144,7 @@
 | Agent 工具与宿主 | 33 动词 + `TOOL_DOCS` + BYO CLI + `agent-evals` | MCP Server + Agent Activity / Diff | **融合** | 保留 Zsircut 统一 MCP 工具表面与规则，抽象 `AgentProvider`，融入 Diff/Activity 交互 |
 | NLE 双向互导 | FCPXML / OTIO / xmeml 导出器 + Loss Report | 无 | **保留并扩展** | 新增三格式导入器、模糊重匹配、冲突处理与四态能力矩阵 |
 | CLI | `packages/cli`（`zcut`） | Go CLI | **保留 Zsircut** | 丢弃 WeftCut Go CLI |
-| 前端视觉与布局 | Design System v3 | WeftCut 默认样式 | **Artifact 先行重构** | R0 并行产出高保真交互 HTML Artifact + Design System，Bill 定稿后 Codex 按稿落地 |
+| 前端界面与外围工作区 | `packages/desktop` + Design System v3 | WeftCut 默认界面 | **保留 Zsircut** | 保持现有 `packages/desktop` 布局、v3 视觉变量与外围工作区；只替换内部时间线/预览/素材模块，增量面板沿用 v3 视觉接入 |
 
 ---
 
@@ -150,9 +152,10 @@
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────┐
-│  Desktop Renderer (Electron + React 19, 按定稿 HTML Artifact 实现)         │
-│  Workspace Shell · Media Pool · Preview (PixiJS/WebCodecs) · Timeline     │
-│  Agent Chat & Diff · Content Mindmap (React Flow) · Subtitles · Voice     │
+│  Desktop Renderer (Electron 承载现有 packages/desktop + Design System v3)  │
+│  保留现有工作区壳 · Agent 对话 · 字幕 · 配音 · 导出弹窗                    │
+│  内部整合 WeftCut 模块：Media Pool · Preview (PixiJS/WebCodecs) · Timeline │
+│  增量面板：Content Mindmap (React Flow) · Shot Detection · AI Diff         │
 │  [Ephemeral 60fps UI State] ──松手提交──► IPC Verbs                       │
 └───────────────────────────────▲─────────────────────────┬─────────────────┘
                                 │ 只读投影快照 + 事件推送  │ 统一 Verbs / Edit
@@ -204,21 +207,21 @@
 
 > Durations 为工程估算，每个阶段以门禁（Gate）是否实测通过为准，不以日期强行过关。
 
-| 阶段 | 预估周期 | 后端 / 引擎主线（Codex） | UI Artifact & 规格并行轨（统筹与设计侧） | 阶段门禁（Gate） |
+| 阶段 | 预估周期 | 后端 / 引擎与前端整合主线（Codex） | 架构规格与增量界面轨（统筹与设计侧） | 阶段门禁（Gate） |
 |---|---|---|---|---|
-| **R0 审计、Spike 与 UI 定稿** | 1.5–2 周 | 锁定 WeftCut commit 填迁移矩阵 + 双平台构建审计；**读写闭环 Spike**；Reference-in-place 全链路审计；豆包 API 说话人实测；TransNetV2 ONNX 验证；FCPXML importer 先行 | 产出 ADR-0028~0032；基于 WeftCut 真实槽位制作**高保真可交互 HTML Artifact + Design System** 供 Bill 迭代定稿；验收清单转为 `tools/acceptance/` fixture 规格 | 读写闭环 0 帧漂移；豆包/TransNetV2/双平台构建路线实测可行；**Bill 批准高保真 HTML Artifact 与 ADR** |
-| **R1 统一内核与 Electron 宿主** | 3–4 周 | Electron 壳（Mac+Win 可启动）+ Single-Writer Actor 托管 `packages/core`；单向投影模块；Reference-in-place 与独立缓存目录；`.zcut` 兼容与迁移；移除 WeftCut 模型；迁入 `app-host` 防坑服务 | 定稿面板交互细则（数据契约、状态、空态/错态）；把 Design System Tokens 固化进仓库 | 旧 `.zcut.json` 无损打开；无第二个工程文件；`core/cli/mcp` 零 Electron 依赖且单测全绿 |
-| **R2 剪辑底座与主界面按稿落地** | 4–5 周 | 接入 WeftCut 多轨时间线（A/B + All Tracks）、PixiJS/WebCodecs 预览、音频混音与 `napi-rs`；实现 Ephemeral 拖拽 + 松手原子 `edit`；**严格按定稿 Artifact 实现主界面与时间线换肤**；退役 `TimelinePreview.tsx` 与 MSE | 逐 PR 对照定稿 HTML Artifact 做截图与交互验收；补充回归 Fixture | 媒体与剪辑验收项通过（4K 10-bit、1h 采访、1000 片段、0 帧剪点、B-roll 留 A-roll 原声）；Mac/Win 均可运行 |
-| **R3 AgentRuntime 升级** | 2–3 周（R1 后可并行） | 抽象 `AgentProvider`（BYO CLI + Codex SDK / Claude Agent SDK）；统一 MCP 工具表面补齐新动词；融合 WeftCut Timeline Diff / Changes / Checkpoint 视图；接入 `ShotDetectionProvider`（TransNetV2 ONNX）供 Agent 感知镜头；按 Artifact 落地 AI 面板 | 扩充 `tools/acceptance/agent-evals/` 至 20+ 条（含镜头感知、并发冲突、锁定保护、整轮撤回）；记录评测基线 | Eval 基线达标；并发编辑不丢改动；Turn Undo 与 `E_LOCKED` 全过 |
-| **R4 内容、字幕与配音** | 2–3 周（R1 后可并行） | `SpeechProvider`（豆包 API 转写 + 说话人）；字幕接入新渲染层并校验与 ProRes 4444 叠层视觉一致；`VoiceProvider`（Fish Audio 重构与字幕 Cue 绑定）；Content Graph 模型、Agent 工具与 React Flow 面板按 Artifact 落地 | 字幕与导图交互验收；Bill 实测真实采访项目的粗剪、字幕、配音质量 | 字幕随剪辑重投影且改字不删音视频；配音落轨对齐；导图与素材/时间线双向定位；Bill 签字质量达标 |
-| **R5 Lossless NLE 双向互导** | 2–3 周（R0 起即可并行） | 完善 FCPXML / OTIO / xmeml 导出器；完成三格式反向导入器、无自定义 ID 模糊重匹配、冲突处理、四态能力矩阵与双向 Loss Report；建立 CI 往返矩阵 | 完善 OTIO/xmeml 读回检查脚本；整理 Bill 三家 NLE 实机导入/导回检查单 | 三格式往返 0 帧剪点偏差；外部修改导回不丢 `approved` 字幕；每项损失有报告无静默丢失 |
-| **R6 全链路集成、双平台打包与验收** | 1.5–2 周 | 全工作流联调与性能优化；清理退役模块（Tauri、`workers/asr`、旧桌面）；完成 macOS arm64 + Windows x64 安装包构建与冒烟测试；补全架构文档与许可证文件 | 执行完整验收清单；输出验收报告与已知问题清单；Bill 里程碑终验 | 全套验收达标，Mac/Win 双端安装包实机可用，准备将 `v2-rebuild` 合回 `main` |
+| **R0 审计、Spike 与架构定稿** | 1.5–2 周 | 锁定 WeftCut commit 填迁移矩阵 + 双平台构建审计；**读写闭环 Spike**；Reference-in-place 全链路审计；豆包 API 说话人实测；TransNetV2 ONNX 验证；FCPXML importer 先行 | 产出 ADR-0028~0032；明确 WeftCut 时间线/预览/素材模块嵌入现有 `packages/desktop` 的槽位与边界；产出增量面板（导图/镜头/Diff/导入冲突）交互规格；验收清单转为 `tools/acceptance/` fixture 规格 | 读写闭环 0 帧漂移；豆包/TransNetV2/双平台构建路线实测可行；Bill 批准 ADR 与嵌入边界 |
+| **R1 统一内核、Electron 宿主与现有前端迁移** | 2.5–3.5 周 | Electron 壳（Mac+Win 可启动）+ Single-Writer Actor 托管 `packages/core`；将**现有 `packages/desktop` 原样迁入 Electron 渲染进程跑通**；单向投影模块；Reference-in-place 与独立缓存目录；`.zcut` 兼容与迁移；迁入 `app-host` 防坑服务 | 定义现有 `packages/desktop` 内的时间线/预览/素材替换接口契约；评审迁移 PR | 现有 Zsircut 前端在 Electron 壳内完整可跑；旧 `.zcut.json` 无损打开；无第二个工程文件；`core/cli/mcp` 零 Electron 依赖且单测全绿 |
+| **R2 WeftCut 剪辑底座整合（时间线、预览与素材管理）** | 3.5–4.5 周 | 在现有 `packages/desktop` 内外科手术式接入 WeftCut 多轨时间线（A/B + All Tracks）、PixiJS/WebCodecs 预览、音频混音、素材管理与 `napi-rs`；实现 Ephemeral 拖拽 + 松手原子 `edit`；套用现有 `design/tokens.json` 配色；退役 `TimelinePreview.tsx` 与 MSE | 逐 PR 做嵌入体验、配色一致性与剪辑手感验收；补充回归 Fixture | 媒体与剪辑验收项通过（4K 10-bit、1h 采访、1000 片段、0 帧剪点、B-roll 留 A-roll 原声）；现有外围面板零退步；Mac/Win 均可运行 |
+| **R3 AgentRuntime 升级** | 2–3 周（R1 后可并行） | 抽象 `AgentProvider`（BYO CLI + Codex SDK / Claude Agent SDK）；统一 MCP 工具表面补齐新动词；融合 WeftCut Timeline Diff / Changes / Checkpoint 到现有 AI 动态/历史面板；接入 `ShotDetectionProvider`（TransNetV2 ONNX）供 Agent 感知镜头 | 扩充 `tools/acceptance/agent-evals/` 至 20+ 条（含镜头感知、并发冲突、锁定保护、整轮撤回）；记录评测基线 | Eval 基线达标；并发编辑不丢改动；Turn Undo 与 `E_LOCKED` 全过 |
+| **R4 内容、字幕与配音** | 2–3 周（R1 后可并行） | `SpeechProvider`（豆包 API 转写 + 说话人）；字幕接入新渲染层并校验与 ProRes 4444 叠层视觉一致；`VoiceProvider`（Fish Audio 重构与字幕 Cue 绑定）；Content Graph 模型、Agent 工具与 React Flow 导图面板接入现有 `packages/desktop` | 字幕与导图交互验收；Bill 实测真实采访项目的粗剪、字幕、配音质量 | 字幕随剪辑重投影且改字不删音视频；配音落轨对齐；导图与素材/时间线双向定位；Bill 签字质量达标 |
+| **R5 Lossless NLE 双向互导** | 2–3 周（R0 起即可并行） | 完善 FCPXML / OTIO / xmeml 导出器；完成三格式反向导入器、无自定义 ID 模糊重匹配、冲突处理、四态能力矩阵与双向 Loss Report；在现有导出/交接弹窗接入导回与冲突处理 UI；建立 CI 往返矩阵 | 完善 OTIO/xmeml 读回检查脚本；整理 Bill 三家 NLE 实机导入/导回检查单 | 三格式往返 0 帧剪点偏差；外部修改导回不丢 `approved` 字幕；每项损失有报告无静默丢失 |
+| **R6 全链路集成、双平台打包与验收** | 1.5–2 周 | 全工作流联调与性能优化；清理退役模块（`apps/desktop-tauri`、`workers/asr`、`TimelinePreview.tsx`、MSE 代理）；完成 macOS arm64 + Windows x64 安装包构建与冒烟测试；补全架构文档与许可证文件 | 执行完整验收清单；输出验收报告与已知问题清单；Bill 里程碑终验 | 全套验收达标，Mac/Win 双端安装包实机可用，准备将 `v2-rebuild` 合回 `main` |
 
 ---
 
 ## 8. R0 第一批可执行任务卡
 
-> 说明：旧计划中的 R0.8（生成 `TOOL_DOCS`）已在 `main` 完成，本次移除；新增读写闭环、豆包 API 说话人实测、TransNetV2 ONNX 验证与高保真 UI Artifact 并行卡。
+> 说明：旧计划中的 R0.8（生成 `TOOL_DOCS`）已在 `main` 完成，本次移除；新增读写闭环、豆包 API 说话人实测、TransNetV2 ONNX 验证，以及 WeftCut 嵌入现有 `packages/desktop` 的槽位与增量面板规格卡。
 
 | 卡号 | 负责方 | 任务内容 | 完成标准（Done When） |
 |---|---|---|---|
@@ -227,7 +230,7 @@
 | **R0.3** | Codex | 全链路追踪 WeftCut 对「素材在工程目录内」的假设（导入、代理、波形、缩略图、预览、导出、打包） | 输出逐调用点清单与 Reference-in-place 改造方案 |
 | **R0.4** | Codex | **外部 API 与零 Python 感知 Spike**：① 用真实 Key 实测豆包语音 API 极速版/标准版的说话人分离 + 逐字时间与分段上限；② 验证 TransNetV2 ONNX 通过 `onnxruntime-node` / `ort` 在 macOS/Windows 的推理速度与准确率 | 输出两个 Provider 的接口契约草案与实测报告（明确豆包接口选型与 TransNetV2 ONNX 方案） |
 | **R0.5** | 统筹与设计侧 | 起草并提交核心 ADR（ADR-0028 ~ ADR-0032）及 `tools/acceptance/` 验收 Fixture 规格 | ADR 与规格 PR 合并进 `v2-rebuild`（核心架构 ADR 经 Bill 确认） |
-| **R0.6** | 统筹与设计侧 | **高保真可交互 HTML Artifact 与 Design System**：结合 R0.1 对 WeftCut 时间线/预览槽位的盘点，设计覆盖全工作区（Agent 对话与 Diff、素材库、内容思维导图、字幕、AI 配音、预览、时间线、属性、NLE 交接）的高保真交互稿 | Bill 审阅迭代并正式批准，作为 R1/R2/R3/R4 前端实现的唯一视觉与交互合同 |
+| **R0.6** | 统筹与设计侧 | **WeftCut 嵌入槽位规格与增量面板交互稿**：结合 R0.1 槽位盘点，明确 WeftCut 时间线/预览/素材模块嵌入现有 `packages/desktop` 的边界与 v3 配色适配规则；仅对新增面板（内容思维导图、镜头切点、AI Diff、NLE 导回冲突）补齐交互规格（参考已出赛马原型，不重画整套前端） | Bill 确认嵌入边界与增量面板交互，作为 R1/R2/R3/R4 整合合同 |
 | **R0.7** | Codex | FCPXML 反向导入器 + 模糊重匹配 + 导入 Loss Report（纯 `core`/`exporters`，不依赖桌面壳，可立即并行） | 全部 Fixture 走 `导出 → 导入 → 再导出` 0 帧偏差且结构一致；含外部删改场景回归测试 |
 | **R0.8** | Bill | 实机将现有 zsir-cut 导出的 OTIO 导入 Premiere Pro 与 DaVinci Resolve，记录留存与丢失项 | 通过 `record_handoff_check` 回填实测结果 |
 
