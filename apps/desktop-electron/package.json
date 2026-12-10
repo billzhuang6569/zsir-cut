@@ -1,0 +1,14 @@
+{
+  "name": "@zsir-cut/desktop-electron",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "postinstall": "install-electron",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "electron": "44.12.2"
+  }
+}

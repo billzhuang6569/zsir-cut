@@ -1,11 +1,9 @@
-import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open, save } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "./ai-components.js";
 import { Icon, IconButton } from "./components.js";
 import type { ProjectView } from "./connection.js";
 import { DESKTOP_AUTHOR } from "./connection.js";
+import { isDesktop, listenFileDrop, openDialog, saveDialog } from "./platform.js";
 import "./entry.css";
 
 interface Recent {
@@ -150,33 +148,27 @@ export function ProjectEntry({
     setFailure(null);
   }, []);
   useEffect(() => {
-    if (project || !isTauri()) return;
-    let disposed = false;
-    let stop: (() => void) | undefined;
-    void getCurrentWindow()
-      .onDragDropEvent((event) => {
-        setDragging(event.payload.type === "enter" || event.payload.type === "over");
-        if (event.payload.type === "drop") newForm(event.payload.paths);
-      })
-      .then((unlisten) => {
-        if (disposed) unlisten();
-        else stop = unlisten;
-      })
-      .catch(() => setFailure("无法接收拖入的文件"));
-    return () => {
-      disposed = true;
-      stop?.();
-    };
+    if (project || !isDesktop()) return;
+    return listenFileDrop(
+      ({ payload }) => {
+        setDragging(payload.type === "enter" || payload.type === "over");
+        if (payload.type === "drop") newForm(payload.paths);
+      },
+      () => setFailure("无法接收拖入的文件"),
+    );
   }, [project, newForm]);
   const chooseOpen = () =>
     run(async () => {
-      if (!isTauri()) {
+      if (!isDesktop()) {
         setForm("open");
         setPath("");
         setMenu(false);
         return;
       }
-      const selected = await open({ multiple: false, filters: [{ name: "剪辑工程", extensions: ["zcut.json"] }] });
+      const selected = await openDialog({
+        multiple: false,
+        filters: [{ name: "剪辑工程", extensions: ["zcut.json"] }],
+      });
       if (typeof selected === "string") await switchTo(selected);
     });
   const failureContent = (
@@ -268,6 +260,7 @@ export function ProjectEntry({
           aria-label="开始页"
           onDragOver={(event) => event.preventDefault()}
           onDrop={(event) => {
+            if (event.defaultPrevented) return;
             event.preventDefault();
             setDragging(false);
             const files = Array.from(event.dataTransfer.files)
@@ -300,7 +293,7 @@ export function ProjectEntry({
               <Icon name="export" size={28} />
               <p>把视频、音频拖到这里</p>
               <span className="zc-hint">按第一个视频的帧率和尺寸新建工程，素材全部导入；不会移动或改写原文件</span>
-              {!isTauri() && (
+              {!isDesktop() && (
                 <>
                   <Button aria-expanded={pathInput} onClick={() => setPathInput(!pathInput)}>
                     输入路径
@@ -451,11 +444,11 @@ export function ProjectEntry({
             </label>
             {form === "new" && (
               <>
-                {isTauri() && (
+                {isDesktop() && (
                   <Button
                     onClick={() =>
                       void run(async () => {
-                        const selected = await save({
+                        const selected = await saveDialog({
                           defaultPath: path || `${name}.zcut.json`,
                           filters: [{ name: "剪辑工程", extensions: ["zcut.json"] }],
                         });

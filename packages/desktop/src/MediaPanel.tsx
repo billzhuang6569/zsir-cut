@@ -1,6 +1,3 @@
-import { isTauri } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { type Action, fcp } from "../../app-host/src/keymap.js";
 import type { UiState } from "../../app-host/src/ui.js";
@@ -9,11 +6,11 @@ import type { ProjectView } from "./connection.js";
 import { DESKTOP_AUTHOR } from "./connection.js";
 import { useEditorShortcut } from "./editorShortcuts.js";
 import { mediaDuration, mediaRange, middle, type Placement, sourceProject, threePointEdit } from "./media.js";
+import { isDesktop, listenFileDrop, openDialog, revealItemInDir } from "./platform.js";
 import { displayKey } from "./settings-keymap.js";
 import { mediaUrl, Wave } from "./TimelinePreview.js";
 import { ceil, compare, floor, frameTime, type MediaView, parseRational, seekTarget, timecode } from "./timeline.js";
 import { dropPosition } from "./timelineDrop.js";
-import { listenFileDrop } from "./useFileDrop.js";
 import "./media.css";
 
 type Config = { port: number; token: string };
@@ -475,11 +472,11 @@ export function useMediaPanel({
       label="导入素材"
       disabled={busy || !project}
       onClick={() => {
-        if (!isTauri()) {
+        if (!isDesktop()) {
           setImporting(!importing);
           return;
         }
-        void open({ multiple: true, directory: false })
+        void openDialog({ multiple: true, directory: false })
           .then((paths) => {
             if (paths) importPaths(Array.isArray(paths) ? paths : [paths]);
           })
@@ -548,7 +545,7 @@ export function useMediaPanel({
           </button>
         ))}
       </div>
-      {!isTauri() && importing && (
+      {!isDesktop() && importing && (
         <Field
           clear
           disabled={busy}
@@ -636,6 +633,7 @@ export function useMediaPanel({
         className="zc-media-drop zc-hint"
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
+          if (event.defaultPrevented) return;
           event.preventDefault();
           const paths = event.dataTransfer.getData("text/plain");
           if (paths) importPaths(paths.split("\n").filter(Boolean));
@@ -803,7 +801,7 @@ export function useMediaPanel({
       <button type="button" className="zc-btn" disabled={busy || !canPlace} onClick={() => place()}>
         加到时间线 {keymap[placementAction] && <kbd>{displayKey(keymap[placementAction])}</kbd>}
       </button>
-      {isTauri() && selected.path && (
+      {isDesktop() && selected.path && (
         <button
           type="button"
           className="zc-btn"

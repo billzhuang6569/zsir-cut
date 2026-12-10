@@ -1,10 +1,9 @@
-import { isTauri } from "@tauri-apps/api/core";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { UiState } from "../../app-host/src/ui.js";
 import { Icon, IconButton } from "./components.js";
 import type { ProjectView } from "./connection.js";
 import { DESKTOP_AUTHOR } from "./connection.js";
+import { isDesktop, revealItemInDir } from "./platform.js";
 import { SubtitleAnimationCell } from "./SubtitleAnimationCell.js";
 import { presetGroups, presetPatch, subtitlePresets } from "./subtitle-presets.js";
 import {
@@ -994,7 +993,7 @@ export function useSubtitlePanel({
                       ? `${new Date(overlay.last_export.created_at).toLocaleDateString("zh-CN")} 导出`
                       : "尚未导出"}
                   </span>
-                  {isTauri() && (
+                  {isDesktop() && (
                     <IconButton
                       icon="folderOpen"
                       label="在访达中显示"

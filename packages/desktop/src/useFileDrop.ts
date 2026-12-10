@@ -1,5 +1,3 @@
-import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ProjectView } from "./connection.js";
 import { DESKTOP_AUTHOR } from "./connection.js";
 import { type DropTarget, type PlaceMode, type Placement, placeMedia, placementKinds } from "./media.js";
@@ -14,30 +12,6 @@ type ImportResult = {
   receipt?: { before: string | null; after: string | null } | null;
 };
 export type TimelineLanding = { target: DropTarget; at: string; mode: PlaceMode };
-
-export function listenFileDrop(
-  handler: Parameters<ReturnType<typeof getCurrentWindow>["onDragDropEvent"]>[0],
-  error: () => void,
-) {
-  let active = true;
-  let unlisten: (() => void) | undefined;
-  if (isTauri())
-    void getCurrentWindow()
-      .onDragDropEvent((event) => {
-        if (active) handler(event);
-      })
-      .then((stop) => {
-        if (active) unlisten = stop;
-        else stop();
-      })
-      .catch(() => {
-        if (active) error();
-      });
-  return () => {
-    active = false;
-    unlisten?.();
-  };
-}
 
 export async function importAndPlace(
   paths: Iterable<string>,

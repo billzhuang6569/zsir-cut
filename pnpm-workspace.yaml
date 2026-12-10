@@ -2,4 +2,8 @@ packages:
   - packages/*
   - apps/*
 allowBuilds:
+  electron: true
   esbuild: true
+overrides:
+  # 4.2.12 switches to BlueOak, outside the repository's dependency licenses.
+  "@electron/get@5.1.0>graceful-fs": 4.2.11

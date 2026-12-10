@@ -1,6 +1,3 @@
-import { isTauri } from "@tauri-apps/api/core";
-import { open, save } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { UiState } from "../../app-host/src/ui.js";
 import { Button } from "./ai-components.js";
@@ -8,6 +5,7 @@ import { chapterTime } from "./chapters.js";
 import { Icon, IconButton } from "./components.js";
 import type { ProjectView } from "./connection.js";
 import { DESKTOP_AUTHOR } from "./connection.js";
+import { isDesktop, openDialog, revealItemInDir, saveDialog } from "./platform.js";
 import { SubtitleCanvas } from "./SubtitleCanvas.js";
 import { mediaUrl } from "./TimelinePreview.js";
 import {
@@ -261,8 +259,8 @@ export function ExportPanel({
     return path;
   };
   const choose = async (key: string) => {
-    if (!isTauri()) return paths[key] || null;
-    const path = await open({
+    if (!isDesktop()) return paths[key] || null;
+    const path = await openDialog({
       directory: true,
       multiple: false,
       title: "选择导出文件夹",
@@ -413,7 +411,7 @@ export function ExportPanel({
               导出完成
             </span>
             <span className="zc-export-path">{result.files?.join("、") ?? result.path}</span>
-            {isTauri() && (
+            {isDesktop() && (
               <Button
                 onClick={() =>
                   void revealItemInDir(result.files?.[0] ?? result.path).catch(() => setError("无法在访达中显示"))
@@ -813,7 +811,7 @@ export function ExportPanel({
               <Button
                 icon="folder"
                 className="is-secondary"
-                disabled={Boolean(settings.active) || !isTauri()}
+                disabled={Boolean(settings.active) || !isDesktop()}
                 onClick={() => void choose(selectedKey).catch(() => setError("无法选择保存位置"))}
               >
                 选择
@@ -920,10 +918,10 @@ export function ExportPanel({
                     ))}
                   </select>
                 </label>
-                {isTauri() ? (
+                {isDesktop() ? (
                   <Button
                     onClick={() =>
-                      void save({
+                      void saveDialog({
                         title: "保存字幕叠层",
                         defaultPath: "字幕叠层.mov",
                         filters: [{ name: "透明字幕视频", extensions: ["mov"] }],

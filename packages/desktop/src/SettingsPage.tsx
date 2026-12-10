@@ -1,6 +1,3 @@
-import { isTauri } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { type Action, actions, presets } from "../../app-host/src/keymap.js";
 import type { Preferences } from "../../app-host/src/preferences.js";
@@ -8,6 +5,7 @@ import { proxyFormatMessage, validProxy } from "../../app-host/src/proxy-format.
 import { AsrSettings } from "./AsrSettings.js";
 import { Icon, IconButton } from "./components.js";
 import type { HostPush, Subscribe } from "./connection.js";
+import { isDesktop, openDialog, revealItemInDir } from "./platform.js";
 import { actionLabels, displayKey, recordedKey } from "./settings-keymap.js";
 import { SettingsPage as VoiceSettings } from "./VoicePanel.js";
 import "./settings.css";
@@ -268,7 +266,7 @@ export function SettingsPage({
     });
   const move = () =>
     run(async () => {
-      const target = isTauri() ? await open({ directory: true, multiple: false }) : directory.trim();
+      const target = isDesktop() ? await openDialog({ directory: true, multiple: false }) : directory.trim();
       if (!target || typeof target !== "string") return;
       await call("preview_cache_move", { directory: target });
       acceptPrefs((await call("prefs_get", {})) as PrefsResult);
@@ -565,7 +563,7 @@ export function SettingsPage({
                     aria-label="缓存位置"
                     value={directory}
                     disabled={busy || !cache}
-                    readOnly={isTauri()}
+                    readOnly={isDesktop()}
                     onChange={(event) => setDirectory(event.target.value)}
                   />
                   <button
@@ -579,7 +577,7 @@ export function SettingsPage({
                   <button
                     type="button"
                     className="zc-btn"
-                    disabled={busy || !cache || !isTauri()}
+                    disabled={busy || !cache || !isDesktop()}
                     onClick={() =>
                       void run(async () => {
                         if (cache) await revealItemInDir(cache.directory);

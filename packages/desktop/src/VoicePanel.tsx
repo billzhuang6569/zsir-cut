@@ -1,6 +1,3 @@
-import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open } from "@tauri-apps/plugin-dialog";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { UiState } from "../../app-host/src/ui.js";
 import type { Voice, VoiceSettings } from "../../core/src/voice-storage.js";
@@ -8,6 +5,7 @@ import { chapterTime } from "./chapters.js";
 import { Icon, IconButton } from "./components.js";
 import { DESKTOP_AUTHOR, type ProjectView, requestError } from "./connection.js";
 import { placeMedia } from "./media.js";
+import { isDesktop, listenFileDrop, openDialog } from "./platform.js";
 import { mediaUrl } from "./TimelinePreview.js";
 import { type MediaView, seekTarget } from "./timeline.js";
 import "./subtitles.css";
@@ -278,11 +276,9 @@ export function useVoicePanel({
   const chooseRef = useRef(choose);
   chooseRef.current = choose;
   useEffect(() => {
-    if (!isTauri() || state.panel !== "voice" || sub !== "clone") return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void getCurrentWindow()
-      .onDragDropEvent((event) => {
+    if (!isDesktop() || state.panel !== "voice" || sub !== "clone") return;
+    return listenFileDrop(
+      (event) => {
         if (event.payload.type !== "drop") return;
         const rect = area.current?.getBoundingClientRect();
         const { x, y } = event.payload.position;
@@ -296,16 +292,9 @@ export function useVoicePanel({
           event.payload.paths[0]
         )
           chooseRef.current(event.payload.paths[0]);
-      })
-      .then((stop) => {
-        if (disposed) stop();
-        else unlisten = stop;
-      })
-      .catch(() => setError("无法接收拖入文件，请使用选择文件"));
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
+      },
+      () => setError("无法接收拖入文件，请使用选择文件"),
+    );
   }, [state.panel, sub]);
   const run = async (verb: string, request: Record<string, unknown>, success: string) => {
     if (locked.current) return;
@@ -396,6 +385,7 @@ export function useVoicePanel({
             className="zc-card zc-voice-drop"
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
+              if (e.defaultPrevented) return;
               e.preventDefault();
               const path = (e.dataTransfer.files[0] as (File & { path?: string }) | undefined)?.path;
               if (path) choose(path);
@@ -404,12 +394,12 @@ export function useVoicePanel({
           >
             <p>拖入参考音频</p>
             <p className="zc-muted">建议 10–30 秒干净人声，至少 5 秒；超过 60 秒只取前 60 秒</p>
-            {isTauri() ? (
+            {isDesktop() ? (
               <button
                 className="zc-btn"
                 type="button"
                 onClick={() =>
-                  void open({
+                  void openDialog({
                     multiple: false,
                     directory: false,
                     filters: [
@@ -425,9 +415,9 @@ export function useVoicePanel({
                 选择文件
               </button>
             ) : null}
-            {isTauri() && file && <p>{file.split(/[\\/]/).pop()}</p>}
+            {isDesktop() && file && <p>{file.split(/[\\/]/).pop()}</p>}
           </section>
-          {!isTauri() && (
+          {!isDesktop() && (
             <input
               className="zc-input"
               aria-label="参考音频路径"

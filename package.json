@@ -16,7 +16,8 @@
     "fixtures:bind": "node fixtures/synth/cli.ts bind",
     "fixtures:check": "node fixtures/synth/cli.ts check",
     "fixtures:relocate": "node fixtures/synth/cli.ts relocate",
-    "desktop:dev": "node apps/desktop-tauri/dev.mjs"
+    "desktop:dev": "node apps/desktop-tauri/dev.mjs",
+    "electron:dev": "node apps/desktop-electron/dev.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.2.4",

@@ -1,13 +1,13 @@
-import { isTauri } from "@tauri-apps/api/core";
 import { type DragEvent, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { DESKTOP_AUTHOR, type ProjectView } from "./connection.js";
 import { type MediaKind, type Placement, placeMedia, placementKinds, placementRange } from "./media.js";
+import { isDesktop, listenFileDrop } from "./platform.js";
 import type { UiState } from "./state.js";
 import { pixelAt, scrollTimelineEdge, timecode } from "./timeline.js";
 import { dropMode, dropPosition, dropTime, dropTrack, fileName } from "./timelineDrop.js";
 import { timelineVisual } from "./timelineVisual.js";
-import { importAndPlace, listenFileDrop, type TimelineLanding } from "./useFileDrop.js";
+import { importAndPlace, type TimelineLanding } from "./useFileDrop.js";
 
 type Options = {
   enabled: boolean;
@@ -365,7 +365,7 @@ export function useTimelineDrop(options: Options) {
       onDrop: (event: DragEvent<HTMLElement>) => {
         if (identity && event.dataTransfer.types.includes("Files")) {
           event.preventDefault();
-          if (!isTauri()) setError("请在桌面应用中把文件拖到时间线");
+          if (!isDesktop()) setError("请在桌面应用中把文件拖到时间线");
         }
       },
     },

@@ -166,6 +166,84 @@ it("exposes revision events to subscribers while refreshing the project and subt
   }
 });
 
+it.each(["success", "failure"])("pins snapshot reads and ignores a superseded refresh's late %s", async (late) => {
+  type Request = { id: string; verb?: string; type?: string; request?: Record<string, unknown>; at_revision?: string };
+  const requests: Request[] = [];
+  let receive: (message: unknown) => void = () => {};
+  vi.stubGlobal(
+    "WebSocket",
+    class {
+      readyState = 1;
+      onmessage?: (event: MessageEvent) => void;
+      constructor() {
+        receive = (value) => this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(value) }));
+      }
+      send(raw: string) {
+        requests.push(JSON.parse(raw));
+      }
+      close() {}
+    },
+  );
+  const path = "/project.zcut.json";
+  const publish = vi.fn();
+  const error = vi.fn();
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const disconnect = connectHost(
+    { port: 1, token: "test" },
+    { ui: initialState, project: publish, icon: vi.fn(), error },
+  );
+  const reply = (request: Request, result: unknown) => receive({ id: request.id, envelope: { ok: true, result } });
+  const snapshotRequests = async (seq: number) => {
+    const revision = { id: `rev_${seq}`, seq };
+    const brief = requests.findLast((request) => request.request?.view === "brief") as Request;
+    expect(brief.request).toEqual({ project: path, view: "brief" });
+    reply(brief, { project: { name: "项目", revision }, transcripts: [{ id: "tr_a" }, { id: "tr_b" }] });
+    await Promise.resolve();
+    const reads = requests.slice(-4);
+    const snapshot = { project: path, at_revision: revision.id };
+    expect(reads).toMatchObject([
+      { verb: "inspect", request: { ...snapshot, view: "timeline" } },
+      { type: "preview_data", at_revision: revision.id },
+      { verb: "inspect", request: { ...snapshot, view: "entity", id: "tr_a" } },
+      { verb: "inspect", request: { ...snapshot, view: "entity", id: "tr_b" } },
+    ]);
+    return reads;
+  };
+  const replySnapshot = ([timeline, preview, ...transcripts]: Request[], seq: number) => {
+    if (!timeline || !preview) throw new Error("Missing snapshot requests");
+    reply(timeline, { tracks: [`timeline_${seq}`] });
+    reply(preview, { media: [`preview_${seq}`] });
+    for (const request of transcripts) {
+      reply(request, { entity: { id: request.request?.id, media_id: `media_${seq}`, tokens: [], cues: [] } });
+    }
+  };
+  try {
+    receive({ type: "bootstrap", project: path });
+    const olderReads = await snapshotRequests(1);
+    receive({ type: "project_changed", revision: { id: "rev_2", seq: 2 } });
+    replySnapshot(await snapshotRequests(2), 2);
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+    expect(publish).toHaveBeenLastCalledWith(path, {
+      name: "项目",
+      revision: { id: "rev_2", seq: 2 },
+      tracks: ["timeline_2"],
+      media: ["preview_2"],
+      transcripts: [
+        { id: "tr_a", media_id: "media_2", tokens: [], cues: [] },
+        { id: "tr_b", media_id: "media_2", tokens: [], cues: [] },
+      ],
+    });
+    if (late === "success") replySnapshot(olderReads, 1);
+    else receive({ id: olderReads[0]?.id, envelope: { ok: false, error: { code: "E_NOT_FOUND" } } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(error).not.toHaveBeenCalled();
+  } finally {
+    disconnect();
+    diagnostic.mockRestore();
+  }
+});
+
 it("tells the editor how to retry a locked-track edit", () => {
   expect(requestError({ ok: false, result: null, error: { code: "E_LOCKED", message: "Track is locked" } })).toBe(
     "请先在轨道头解锁相关轨道，再重试",

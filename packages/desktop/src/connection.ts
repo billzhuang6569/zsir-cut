@@ -84,7 +84,7 @@ export function connectHost(
   const queued: string[] = [];
   let sequence = 0;
   let project: string | null = null;
-  let generation = 0;
+  let refreshSequence = 0;
   const pending = new Map<
     string,
     { resolve: (value: unknown) => void; reject: (error: Error) => void; verb: string }
@@ -108,40 +108,39 @@ export function connectHost(
     });
   };
   async function refresh() {
-    if (!project) return;
+    const current = ++refreshSequence;
     const path = project;
-    const epoch = generation;
-    const brief = (await call("inspect", { project: path, view: "brief" })) as {
-      project: Pick<ProjectView, "name" | "revision">;
-      transcripts: { id: string }[];
-    };
-    if (epoch !== generation) return;
-    const timeline = (await call("inspect", { project: path, view: "timeline" })) as TimelineView;
-    if (epoch !== generation) return;
-    const preview = (await call("preview_data", {})) as PreviewData;
-    if (epoch !== generation) return;
-    const transcripts = await Promise.all(
-      (brief.transcripts ?? []).map(async ({ id }) => {
-        const { entity } = (await call("inspect", { project: path, view: "entity", id })) as {
-          entity: TranscriptView;
-        };
-        return {
-          id: entity.id,
-          media_id: entity.media_id,
-          tokens: entity.tokens,
-          cues: entity.cues,
-          ...(entity.ext ? { ext: entity.ext } : {}),
-        };
-      }),
-    );
-    if (epoch !== generation) return;
-    handlers.project(path, {
-      ...timeline,
-      ...preview,
-      transcripts,
-      name: brief.project.name,
-      revision: brief.project.revision,
-    });
+    if (!path) return;
+    try {
+      const brief = (await call("inspect", { project: path, view: "brief" })) as {
+        project: Pick<ProjectView, "name" | "revision">;
+        transcripts: { id: string }[];
+      };
+      if (current !== refreshSequence) return;
+      const { name, revision } = brief.project;
+      const snapshot = { project: path, at_revision: revision.id };
+      const [timeline, preview, transcripts] = await Promise.all([
+        call("inspect", { ...snapshot, view: "timeline" }) as Promise<TimelineView>,
+        call("preview_data", { at_revision: revision.id }) as Promise<PreviewData>,
+        Promise.all(
+          (brief.transcripts ?? []).map(async ({ id }) => {
+            const { entity } = (await call("inspect", { ...snapshot, view: "entity", id })) as {
+              entity: TranscriptView;
+            };
+            return {
+              id: entity.id,
+              media_id: entity.media_id,
+              tokens: entity.tokens,
+              cues: entity.cues,
+              ...(entity.ext ? { ext: entity.ext } : {}),
+            };
+          }),
+        ),
+      ]);
+      if (current === refreshSequence) handlers.project(path, { ...timeline, ...preview, transcripts, name, revision });
+    } catch (error) {
+      if (current === refreshSequence) throw error;
+    }
   }
   socket.onopen = () => socket.send(JSON.stringify({ type: "ui_ready" }));
   let uiQueue = Promise.resolve();
@@ -162,7 +161,6 @@ export function connectHost(
     if (message.type === "bootstrap") {
       ready = true;
       for (const request of queued.splice(0)) socket.send(request);
-      generation++;
       project = message.project;
       window.dispatchEvent(new Event("desktop-host-ready"));
       handlers.icon(message.fcpIcon);
@@ -256,6 +254,7 @@ export function connectHost(
   };
   socket.onerror = () => handlers.error("无法连接本机宿主进程");
   socket.onclose = () => {
+    refreshSequence++;
     for (const item of pending.values()) item.reject(new Error("宿主连接已断开"));
     pending.clear();
     queued.length = 0;
@@ -263,6 +262,7 @@ export function connectHost(
   };
   return Object.assign(
     () => {
+      refreshSequence++;
       socket.onclose = null;
       for (const item of pending.values()) item.reject(new Error("宿主连接已断开"));
       pending.clear();
