@@ -407,7 +407,7 @@ it.each([false, true])(
     await render();
     const timeline = () => node.querySelector<HTMLElement>('[aria-label="时间线对比"]');
     expect(timeline()?.dataset.phase).toBe("expanding");
-    await act(() => vi.advanceTimersByTime(reduce ? 149 : 559));
+    await act(() => vi.advanceTimersByTime(reduce ? 149 : 179));
     expect(timeline()?.dataset.phase).toBe("expanding");
     await act(() => vi.advanceTimersByTime(1));
     expect(timeline()?.dataset.phase).toBe("ready");
@@ -432,7 +432,7 @@ it.each([false, true])(
     await render({ ...event, session_id: "ses_review" });
     const newSteps = [...node.querySelectorAll<HTMLElement>("[data-step].is-new")];
     expect(newSteps.map((item) => item.dataset.step)).toEqual(["rev_5", "rev_6"]);
-    expect(newSteps.map((item) => item.style.animationDelay)).toEqual(["0ms", reduce ? "0ms" : "80ms"]);
+    expect(newSteps.map((item) => item.style.animationDelay)).toEqual(["0ms", reduce ? "0ms" : "10ms"]);
     const refreshed = call.mock.calls.filter(([, request]) => request.view === "review").length;
     await render({ ...event, revision: { id: "rev_unrelated", seq: 7 } });
     expect(call.mock.calls.filter(([, request]) => request.view === "review")).toHaveLength(refreshed);
@@ -446,7 +446,7 @@ it.each([false, true])(
     );
     expect(timeline()?.dataset.phase).toBe("collapsing");
     expect(close).not.toHaveBeenCalled();
-    await act(() => vi.advanceTimersByTime(reduce ? 149 : 299));
+    await act(() => vi.advanceTimersByTime(149));
     expect(close).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTime(1));
     expect(close).toHaveBeenCalledOnce();
@@ -468,13 +468,14 @@ it("rejects through the same main-revision write flow", async () => {
       author: { kind: "human", name: "桌面用户" },
     }),
   );
-  await act(() => vi.advanceTimersByTime(300));
+  await act(() => vi.advanceTimersByTime(150));
   expect(close).toHaveBeenCalledOnce();
 });
 it("uses only opacity in reduced-motion CSS", () => {
   const css = readFileSync(new NodeURL("../src/review.css", import.meta.url), "utf8");
   const reducedCss = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-  expect(reducedCss).toContain("opacity 150ms");
+  expect(reducedCss).toContain("zc-review-fade-in 150ms");
+  expect(css).not.toMatch(/transition:[^;]*(?:left|width|height)/);
   expect(reducedCss).not.toContain("scale");
   expect(reducedCss).not.toContain("left 150ms");
 });

@@ -150,8 +150,34 @@ function ProjectDecisionCard({
     }
   };
   const execution = decision.execution;
+  const options = [...decision.options].sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)));
   return (
-    <section className="zc-q" aria-label={decision.question}>
+    <section
+      className="zc-q"
+      aria-label={decision.question}
+      onKeyDown={(event) => {
+        if (
+          busy ||
+          decision.state !== "pending" ||
+          later ||
+          !(event.target instanceof HTMLButtonElement) ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          event.nativeEvent.isComposing ||
+          !/^[1-9]$/.test(event.key)
+        )
+          return;
+        const option = event.currentTarget.querySelector<HTMLButtonElement>(
+          `button.zc-q-option[aria-keyshortcuts="${event.key}"]`,
+        );
+        if (!option) return;
+        event.preventDefault();
+        event.stopPropagation();
+        option.focus({ preventScroll: true });
+      }}
+    >
       <h4 className="zc-q-question">{decision.question}</h4>
       {decision.state !== "pending" ? (
         <output>
@@ -210,26 +236,26 @@ function ProjectDecisionCard({
               );
             })}
           <div className="zc-q-options">
-            {[...decision.options]
-              .sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)))
-              .map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  className="zc-q-option"
-                  disabled={busy}
-                  onClick={() => void respond({ option_id: option.id })}
-                >
-                  <span className="zc-q-label">
-                    {option.label}
-                    {option.recommended && " · 推荐"}
-                    {option.note && <span className="zc-q-note">{option.note}</span>}
-                    {option.label_after &&
-                      option.label_after !== option.note &&
-                      option.label_after !== option.label && <span className="zc-q-note">{option.label_after}</span>}
-                  </span>
-                </button>
-              ))}
+            {options.map((option, index) => (
+              <button
+                key={option.id}
+                type="button"
+                className="zc-q-option"
+                aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
+                disabled={busy}
+                onClick={() => void respond({ option_id: option.id })}
+              >
+                {index < 9 && <span aria-hidden="true" className="zc-q-key" data-key={index + 1} />}
+                <span className="zc-q-label">
+                  {option.label}
+                  {option.recommended && " · 推荐"}
+                  {option.note && <span className="zc-q-note">{option.note}</span>}
+                  {option.label_after && option.label_after !== option.note && option.label_after !== option.label && (
+                    <span className="zc-q-note">{option.label_after}</span>
+                  )}
+                </span>
+              </button>
+            ))}
           </div>
           {decision.allow_other !== false && (
             <form

@@ -27,6 +27,7 @@ import {
 } from "./fcpStoryline.js";
 import { isPlacementAction, type Placement, placementLabels, storylinePlacement, threePointEdit } from "./media.js";
 import { loadMediaResource, type Thumbs, thumbnailStyle, useMediaCache } from "./media-cache.js";
+import { positionContextMenu } from "./positionContextMenu.js";
 import { layerStyle, PreviewLayer, visibleVideoLayers } from "./preview-layers.js";
 import { audioSpans, PreviewMix } from "./preview-mix.js";
 import { usePreviewStream } from "./preview-stream.js";
@@ -253,16 +254,18 @@ function DragFeedbackPortal({
 }) {
   const feedback = useSyncExternalStore(visual.subscribe, visual.read);
   const output = useRef<HTMLOutputElement>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Extra detail text can change the measured bounds.
   useLayoutEffect(() => {
     const element = output.current;
     if (!element || !feedback) return;
-    const { width, height } = element.getBoundingClientRect();
+    const { offsetWidth: width, offsetHeight: height } = element;
     const margin = 8;
-    element.style.left = `${Math.max(margin, Math.min(feedback.x, window.innerWidth - width - margin))}px`;
-    const y = feedback.y + height + margin > window.innerHeight ? feedback.y - height - 32 : feedback.y;
-    element.style.top = `${Math.max(margin, y)}px`;
-  }, [feedback, reason, copyMessage]);
+    const maxX = window.innerWidth - width - margin;
+    const maxY = window.innerHeight - height - margin;
+    const x = feedback.x > maxX ? feedback.x - width - 32 : feedback.x;
+    const y = feedback.y > maxY ? feedback.y - height - 32 : feedback.y;
+    element.style.left = `${Math.max(margin, Math.min(x, maxX))}px`;
+    element.style.top = `${Math.max(margin, Math.min(y, maxY))}px`;
+  });
   if (!feedback) return null;
   return createPortal(
     <>
@@ -439,42 +442,33 @@ export function TimelinePreview({
     markerId?: string;
   } | null>(null);
   const menuRef = useRef<HTMLFieldSetElement>(null);
-  useEffect(() => {
-    if (!timelineMenu) return;
-    menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
-    const dismiss = (event: Event) => {
-      if (event instanceof KeyboardEvent && event.key !== "Escape") return;
-      if (event.type === "pointerdown" && menuRef.current?.contains(event.target as Node)) return;
-      setTimelineMenu(null);
-      if (event instanceof KeyboardEvent) timelineMenu.element.focus();
-    };
-    window.addEventListener("pointerdown", dismiss);
-    window.addEventListener("keydown", dismiss);
-    return () => {
-      window.removeEventListener("pointerdown", dismiss);
-      window.removeEventListener("keydown", dismiss);
-    };
-  }, [timelineMenu]);
   const [cueMenu, setCueMenu] = useState<{ cue: CueView; x: number; y: number; element: HTMLElement } | null>(null);
-  useEffect(() => {
-    if (!cueMenu) return;
-    const dismiss = (event: Event) => {
-      if (event instanceof KeyboardEvent && event.key !== "Escape") return;
-      if (event.type === "pointerdown" && (event.target as Element).closest(".zc-cue-menu")) return;
+  const cueMenuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = cueMenu ?? timelineMenu;
+    const element = cueMenu ? cueMenuRef.current : menuRef.current;
+    if (!menu || !element) return;
+    const place = () => positionContextMenu(element, menu);
+    place();
+    (element.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? element).focus({ preventScroll: true });
+    const dismiss = (event: PointerEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+        event.preventDefault();
+        (menu.element.closest<HTMLElement>("button,[tabindex]") ?? menu.element).focus({ preventScroll: true });
+      } else if (event.target instanceof Node && element.contains(event.target)) return;
+      setTimelineMenu(null);
       setCueMenu(null);
-      if (event instanceof KeyboardEvent) cueMenu.element.focus();
     };
     window.addEventListener("pointerdown", dismiss);
     window.addEventListener("keydown", dismiss);
+    window.addEventListener("resize", place);
     return () => {
       window.removeEventListener("pointerdown", dismiss);
       window.removeEventListener("keydown", dismiss);
+      window.removeEventListener("resize", place);
     };
-  }, [cueMenu]);
-  const cueMenuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (cueMenu) cueMenuRef.current?.querySelector("button")?.focus();
-  }, [cueMenu]);
+  }, [cueMenu, timelineMenu]);
   const gestures = useTimelineGestures({
     clickPlayhead: (x) =>
       preset === "fcp" && (tool === "select" || positionTool) ? timelinePoint(x, skimming && snap)?.to : undefined,
@@ -2154,6 +2148,10 @@ export function TimelinePreview({
     primary ? storylineRows(project?.tracks ?? []) : (project?.tracks ?? []).map((track, index) => ({ track, index }))
   ).filter(({ track }) => !hideAudioTracks || track.kind !== "audio");
   const bladeTarget = tool === "blade" && bladeHover && !dragging.current ? timelinePoint(bladeHover.x) : null;
+  const bladeLabelOnLeft =
+    bladeTarget &&
+    bladeHover &&
+    bladeHover.x > (gestures.scroller.current?.getBoundingClientRect().right ?? window.innerWidth) - 116;
   const bladeClip = bladeHover
     ? project?.tracks.flatMap((track) => track.clips).find((clip) => clip.id === bladeHover.id)
     : undefined;
@@ -2849,13 +2847,7 @@ export function TimelinePreview({
           clipInspectorTarget,
         )}
       {cueMenu && (
-        <div
-          ref={cueMenuRef}
-          role="menu"
-          aria-label="字幕片段"
-          className="zc-cue-menu"
-          style={{ left: cueMenu.x, top: cueMenu.y }}
-        >
+        <div ref={cueMenuRef} role="menu" aria-label="字幕片段" className="zc-cue-menu" tabIndex={-1}>
           <IconButton
             icon="refresh"
             label="恢复自动时间"
@@ -2878,7 +2870,7 @@ export function TimelinePreview({
           ref={menuRef}
           className="zc-cue-menu zc-timeline-menu"
           aria-label={timelineMenu.markerId ? "标记操作" : "空隙操作"}
-          style={{ left: timelineMenu.x, top: timelineMenu.y }}
+          tabIndex={-1}
         >
           {timelineMenu.markerId ? (
             <button
@@ -3488,6 +3480,7 @@ export function TimelinePreview({
                         <span
                           aria-hidden="true"
                           className={`zc-blade-line${bladeTarget.line !== null ? " is-snapped" : ""}`}
+                          data-label-side={bladeLabelOnLeft ? "left" : undefined}
                           style={{ left: pixelAt(bladeTarget.to, scale) }}
                         >
                           {bladeTracks[0]?.id === track.id && <output>{timecode(bladeTarget.to, project)}</output>}
@@ -3629,6 +3622,11 @@ export function TimelinePreview({
                               <Clip
                                 key={item.id}
                                 selectionId={item.id}
+                                connectionHint={
+                                  primary && track.id !== primary.id && !readOnly
+                                    ? "按住 Control+Option 点击可重设连接点"
+                                    : undefined
+                                }
                                 aiLabel={aiChanges?.clips.get(item.id)}
                                 kind={track.kind}
                                 label={
@@ -3927,6 +3925,7 @@ export function TimelinePreview({
                       layoutKey={displayedTracks.map(({ track }) => track.id).join("\0")}
                       primary={primary.id}
                       pins={pins}
+                      canReset={!readOnly}
                       clips={clipOwners}
                       shifts={storylinePreview}
                       scale={scale}
@@ -3947,7 +3946,7 @@ export function TimelinePreview({
                   {snap && snapPreview?.line != null && (
                     <div
                       className="zc-snap-line"
-                      style={{ left: `calc(var(--track-label-w) + ${pixelAt(snapPreview.line, scale)}px)` }}
+                      style={{ left: `calc(var(--track-label-w) + ${Math.round(pixelAt(snapPreview.line, scale))}px)` }}
                     />
                   )}
                   {skimTarget && tool !== "blade" && (

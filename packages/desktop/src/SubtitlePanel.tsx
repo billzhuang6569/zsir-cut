@@ -4,6 +4,7 @@ import { Icon, IconButton } from "./components.js";
 import type { ProjectView } from "./connection.js";
 import { DESKTOP_AUTHOR } from "./connection.js";
 import { isDesktop, revealItemInDir } from "./platform.js";
+import { positionContextMenu } from "./positionContextMenu.js";
 import { SubtitleAnimationCell } from "./SubtitleAnimationCell.js";
 import { presetGroups, presetPatch, subtitlePresets } from "./subtitle-presets.js";
 import {
@@ -520,13 +521,28 @@ export function useSubtitlePanel({
   const pendingFocus = useRef<{ id: string; offset: number } | null>(null);
   const anchor = useRef<string | null>(null);
   const [menu, setMenu] = useState<{ cue: CueView; offset: number; token?: string; x: number; y: number } | null>(null);
-  useEffect(() => {
-    if (!menu) return;
-    const dismiss = (event: PointerEvent) => {
-      if (!(event.target as HTMLElement).closest('[aria-label="字幕菜单"]')) setMenu(null);
+  const contextMenu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = contextMenu.current;
+    if (!menu || !element) return;
+    const place = () => positionContextMenu(element, menu);
+    place();
+    const dismiss = (event: PointerEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (event.target instanceof Node && element.contains(event.target)) return;
+      setMenu(null);
     };
     window.addEventListener("pointerdown", dismiss);
-    return () => window.removeEventListener("pointerdown", dismiss);
+    window.addEventListener("keydown", dismiss, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("pointerdown", dismiss);
+      window.removeEventListener("keydown", dismiss, true);
+      window.removeEventListener("resize", place);
+    };
   }, [menu]);
   const [more, setMore] = useState(false);
   const [stylePicker, setStylePicker] = useState(false);
@@ -1630,14 +1646,11 @@ export function useSubtitlePanel({
           </fieldset>
           {menu && (
             <div
+              ref={contextMenu}
               className="zc-sub-menu"
               role="menu"
               aria-label="字幕菜单"
               onMouseDown={(event) => event.preventDefault()}
-              style={{ left: menu.x, top: menu.y }}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") setMenu(null);
-              }}
             >
               {menu.token &&
                 menu.cue.tokens?.some(

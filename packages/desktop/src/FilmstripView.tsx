@@ -107,7 +107,7 @@ export function MediaFilmstrip({
       drop_frame: media.start_timecode?.includes(";") ?? false,
     });
   const choose = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || drag.current) return;
     const target = event.target as Element;
     const point = read(event);
     if (!point || target.closest("[data-media-drag-range]")) return;
@@ -125,7 +125,7 @@ export function MediaFilmstrip({
   };
   const move = (event: PointerEvent<HTMLDivElement>) => {
     const active = drag.current;
-    if (event.buttons && !active) return;
+    if (active ? active.pointer !== event.pointerId : event.buttons || event.pointerType === "touch") return;
     const point = read(event, !!active);
     if (!point) return;
     setSkim(point);
@@ -140,6 +140,12 @@ export function MediaFilmstrip({
     if (drag.current?.pointer !== event.pointerId) return;
     move(event);
     drag.current = null;
+  };
+  const cancel = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.pointer !== event.pointerId) return;
+    drag.current = null;
+    setSkim(null);
+    hover(false);
   };
   return (
     <section className="zc-filmstrip" aria-label={media.name ?? "素材"}>
@@ -161,12 +167,8 @@ export function MediaFilmstrip({
         }}
         onPointerMove={move}
         onPointerUp={finish}
-        onPointerCancel={() => {
-          drag.current = null;
-        }}
-        onLostPointerCapture={() => {
-          drag.current = null;
-        }}
+        onPointerCancel={cancel}
+        onLostPointerCapture={cancel}
         onPointerEnter={() => hover(true)}
         onPointerLeave={() => {
           setSkim(null);

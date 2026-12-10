@@ -50,6 +50,7 @@ export function StorylinePins({
   layoutKey,
   primary,
   pins,
+  canReset,
   clips,
   shifts,
   scale,
@@ -60,6 +61,7 @@ export function StorylinePins({
   layoutKey: string;
   primary: string;
   pins: Connections;
+  canReset: boolean;
   clips: ReadonlyMap<string, { track: string; clip: ClipView }>;
   shifts: ReadonlyMap<string, ClipView[]> | null;
   scale: number;
@@ -92,6 +94,44 @@ export function StorylinePins({
     for (const row of content.querySelectorAll(".zc-track-lane")) observer?.observe(row);
     return () => observer?.disconnect();
   }, [scroller, layoutKey]);
+  const [hovered, setHovered] = useState<string>();
+  const [resetHeld, setResetHeld] = useState(false);
+  useEffect(() => {
+    const timeline = scroller.current;
+    if (!timeline) return;
+    const reset = (held: boolean) => {
+      timeline.toggleAttribute("data-reset-connection", canReset && held);
+      setResetHeld(canReset && held);
+    };
+    const modifiers = (event: KeyboardEvent | PointerEvent) => reset(event.ctrlKey && event.altKey);
+    const hover = (event: PointerEvent) => {
+      if (event.pointerType && event.pointerType !== "mouse") return;
+      modifiers(event);
+      setHovered(
+        event.target instanceof Element
+          ? event.target.closest<HTMLElement>("[data-selection-id]")?.dataset.selectionId
+          : undefined,
+      );
+    };
+    const leave = () => setHovered(undefined);
+    const blur = () => {
+      leave();
+      reset(false);
+    };
+    timeline.addEventListener("pointerover", hover);
+    timeline.addEventListener("pointerleave", leave);
+    window.addEventListener("keydown", modifiers);
+    window.addEventListener("keyup", modifiers);
+    window.addEventListener("blur", blur);
+    return () => {
+      timeline.removeEventListener("pointerover", hover);
+      timeline.removeEventListener("pointerleave", leave);
+      window.removeEventListener("keydown", modifiers);
+      window.removeEventListener("keyup", modifiers);
+      window.removeEventListener("blur", blur);
+      timeline.removeAttribute("data-reset-connection");
+    };
+  }, [scroller, canReset]);
   const main = rows.get(primary);
   if (!main) return null;
   return [...pins].map(([id, pin]) => {
@@ -111,6 +151,7 @@ export function StorylinePins({
         aria-hidden="true"
         data-connected-clip={id}
         data-connection-parent={pin.parent}
+        data-highlighted={hovered === id || (resetHeld && (!hovered || !pins.has(hovered))) || undefined}
         className={`zc-connection-pin${above ? " is-above" : ""}`}
         style={{
           left: `calc(var(--track-label-w) + ${x}px)`,

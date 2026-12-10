@@ -75,7 +75,7 @@ export function useHistoryPanel({
   useLayoutEffect(() => {
     if (!open) return;
     const position = () => {
-      const button = anchor.current?.getBoundingClientRect();
+      const button = anchor.current?.querySelector("button")?.getBoundingClientRect();
       const panel = popover.current;
       if (!button || !panel) return;
       const right = Math.max(8, window.innerWidth - button.right - 12);
@@ -88,6 +88,7 @@ export function useHistoryPanel({
       );
     };
     position();
+    popover.current?.querySelector("button")?.focus({ preventScroll: true });
     window.addEventListener("resize", position);
     window.addEventListener("scroll", position, true);
     return () => {
@@ -115,7 +116,13 @@ export function useHistoryPanel({
       history: { revision: null, label: null, ...state.history, open, viewing: state.history?.revision ?? null },
     });
   }, []);
-  const close = useCallback(() => setOpen(false), [setOpen]);
+  const close = useCallback(
+    (restoreFocus = true) => {
+      setOpen(false);
+      if (restoreFocus) anchor.current?.querySelector("button")?.focus({ preventScroll: true });
+    },
+    [setOpen],
+  );
   const present = useCallback(() => change({ open: true, revision: null, label: null }), [change]);
   const toggle = useCallback(() => {
     if (latest.current.state.history?.open) close();
@@ -123,12 +130,16 @@ export function useHistoryPanel({
   }, [close, setOpen]);
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
-      if (latest.current.state.export?.open) return;
-      if (event.key === "Escape" && latest.current.state.history?.open) {
-        event.preventDefault();
-        close();
-        anchor.current?.querySelector<HTMLButtonElement>("button")?.focus();
-      }
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        !latest.current.state.history?.open ||
+        latest.current.state.export?.open ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      event.preventDefault();
+      close();
     };
     window.addEventListener("keydown", keyboard);
     return () => window.removeEventListener("keydown", keyboard);
@@ -142,7 +153,7 @@ export function useHistoryPanel({
         !anchor.current?.contains(event.target) &&
         !popover.current?.contains(event.target)
       )
-        close();
+        close(false);
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
@@ -407,7 +418,7 @@ export function useHistoryPanel({
           <span className="zc-popover-caret" />
           <div className="zc-history-heading">
             <h2>历史</h2>
-            <Button icon="close" onClick={close}>
+            <Button icon="close" onClick={() => close()}>
               关闭
             </Button>
           </div>

@@ -15,16 +15,20 @@
   color: var(--on-primary);
   font-weight: 600;
 }
-.zc-btn.zc-btn-primary:hover {
-  background: var(--text-2);
+@media (hover: hover) and (pointer: fine) {
+  .zc-btn.zc-btn-primary:hover {
+    background: var(--text-2);
+  }
 }
 .zc-btn.zc-btn-secondary {
   background: transparent;
   color: var(--text);
   border-color: var(--line-strong);
 }
-.zc-btn.zc-btn-secondary:hover {
-  background: var(--raised);
+@media (hover: hover) and (pointer: fine) {
+  .zc-btn.zc-btn-secondary:hover {
+    background: var(--raised);
+  }
 }
 .zc-btn.zc-btn-approve {
   background: var(--approved);
@@ -36,8 +40,10 @@
   color: var(--text-3);
   padding: 0 var(--space-2);
 }
-.zc-btn.zc-btn-text:hover {
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .zc-btn.zc-btn-text:hover {
+    color: var(--text);
+  }
 }
 .zc-btn:disabled {
   background: transparent;
@@ -60,9 +66,11 @@
   cursor: pointer;
   padding: 0;
 }
-.zc-ibtn:hover {
-  background: var(--raised);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .zc-ibtn:hover {
+    background: var(--raised);
+    color: var(--text);
+  }
 }
 .zc-ibtn[aria-pressed="true"] {
   background: var(--raised-2);
@@ -159,13 +167,19 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color 120ms ease;
 }
-.zc-q-option:hover {
+@media (hover: hover) and (pointer: fine) {
+  .zc-q-option:hover {
+    background: var(--raised);
+    color: var(--text);
+  }
+}
+button.zc-q-option:focus-visible {
   background: var(--raised);
   color: var(--text);
+  outline-offset: -2px;
 }
-.zc-q-option.is-on {
+.zc-q-option:is(.is-on, :focus-within) {
   border-color: var(--selection);
   background: var(--raised);
   color: var(--text);
@@ -184,11 +198,11 @@
   font-family: var(--font-mono);
   font-size: var(--caption-size);
   font-weight: 500;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
 }
-.zc-q-option.is-on .zc-q-key {
+.zc-q-key[data-key]::before {
+  content: attr(data-key);
+}
+.zc-q-option:is(.is-on, :focus-within) .zc-q-key {
   background: var(--text);
   border-color: var(--text);
   color: var(--bg);
@@ -232,9 +246,11 @@
   font: inherit;
   cursor: pointer;
 }
-.zc-q-skip:hover {
-  background: var(--raised-2);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .zc-q-skip:hover {
+    background: var(--raised-2);
+    color: var(--text);
+  }
 }
 .zc-q-next {
   height: var(--control-h);
@@ -250,8 +266,10 @@
   font-weight: 600;
   cursor: pointer;
 }
-.zc-q-next:hover {
-  background: var(--raised-2);
+@media (hover: hover) and (pointer: fine) {
+  .zc-q-next:hover {
+    background: var(--raised-2);
+  }
 }
 .zc-q-next:disabled {
   background: var(--raised-2);
@@ -280,13 +298,6 @@
 .zc-q-next:disabled .zc-q-keys kbd {
   background: var(--raised);
 }
-@media (prefers-reduced-motion: reduce) {
-  .zc-q-option,
-  .zc-q-key {
-    transition: none;
-  }
-}
-
 .zc-step {
   display: flex;
   align-items: center;
@@ -301,8 +312,10 @@
   cursor: pointer;
   text-align: left;
 }
-.zc-step:hover {
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .zc-step:hover {
+    color: var(--text);
+  }
 }
 .zc-step-dot {
   width: 7px;
@@ -340,6 +353,7 @@
   padding: var(--space-2);
 }
 .zc-chat-messages {
+  scrollbar-gutter: stable;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -489,10 +503,15 @@
   cursor: pointer;
   text-align: left;
 }
-.zc-chat-history-row:hover,
 .zc-chat-history-row[aria-current="true"] {
   background: var(--raised);
   color: var(--text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .zc-chat-history-row:hover {
+    background: var(--raised);
+    color: var(--text);
+  }
 }
 .zc-chat-history-row > svg,
 .zc-chat-history-row > time {
@@ -617,6 +636,15 @@
 .zc-chat-input {
   position: relative;
 }
+.zc-chat-input:focus-within {
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.zc-chat-input textarea:focus-visible {
+  outline: none;
+}
+.zc-chat-input textarea {
+  font-variant-numeric: tabular-nums;
+}
 .zc-ghost {
   position: absolute;
   top: var(--space-2);
@@ -646,6 +674,9 @@
   border-radius: var(--radius-full);
 }
 .zc-step-state {
+  min-width: 4em;
+  text-align: end;
+  flex-shrink: 0;
   color: var(--text-4);
   font-size: var(--caption-size);
 }
@@ -695,9 +726,13 @@
   right: 0;
   opacity: 0;
 }
-.zc-chat-assistant:hover > .zc-icon-btn,
 .zc-chat-assistant:focus-within > .zc-icon-btn {
   opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .zc-chat-assistant:hover > .zc-icon-btn {
+    opacity: 1;
+  }
 }
 .zc-chat-assistant > .zc-icon-btn:focus-visible {
   opacity: 1;
@@ -720,7 +755,7 @@
   padding-left: 18px;
   margin-block: 4px;
 }
-@media (hover: none) {
+@media (hover: none), (pointer: coarse) {
   .zc-chat-assistant > .zc-icon-btn {
     opacity: 1;
   }
@@ -791,6 +826,7 @@
 }
 
 .zc-chat-refs {
+  --popover-origin: bottom left;
   position: absolute;
   z-index: 2;
   inset-inline: 0;
@@ -818,7 +854,11 @@
   cursor: pointer;
 }
 
-.zc-chat-refs button[aria-selected="true"],
-.zc-chat-refs button:hover {
+.zc-chat-refs button[aria-selected="true"] {
   background: var(--raised-2);
+}
+@media (hover: hover) and (pointer: fine) {
+  .zc-chat-refs button:hover {
+    background: var(--raised-2);
+  }
 }

@@ -309,6 +309,29 @@ it("renders failures without claiming completion and closes on Escape", async ()
   expect(ui.container.querySelector('[role="dialog"]')).toBeNull();
 });
 
+it("returns focus from the export confirmation to its trigger and from export to the editor", async () => {
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  cleanup.push(async () => opener.remove());
+  opener.focus();
+
+  const ui = await mount({ losses: "error" });
+  const destination = ui.container.querySelector<HTMLButtonElement>('[aria-label="选择 Final Cut Pro"]');
+  if (!destination) throw new Error("Missing export destination");
+  await act(() => destination.click());
+  const trigger = ui.container.querySelector<HTMLButtonElement>('[aria-label="导出到 Final Cut Pro"]');
+  if (!trigger) throw new Error("Missing export button");
+  trigger.focus();
+  await act(() => trigger.click());
+  expect(document.activeElement?.textContent).toBe("取消");
+  await act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true })));
+  expect(document.activeElement?.textContent).toBe("接受损失并导出");
+  await act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  expect(document.activeElement).toBe(trigger);
+  await act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  expect(document.activeElement).toBe(opener);
+});
+
 it("uses native folder/save dialogs and reveals the actual exported file", async () => {
   vi.mocked(isTauri).mockReturnValue(true);
   vi.mocked(open).mockResolvedValue("/tmp/另存");

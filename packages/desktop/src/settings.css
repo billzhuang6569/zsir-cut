@@ -175,8 +175,10 @@
 .zc-settings-keytable td:not(:first-child) {
   width: 60px;
 }
-.zc-settings-keytable tbody tr:hover {
-  background: var(--panel-2);
+@media (hover: hover) and (pointer: fine) {
+  .zc-settings-keytable tbody tr:hover {
+    background: var(--panel-2);
+  }
 }
 .zc-settings .zc-kbd {
   border: 1px solid var(--line);

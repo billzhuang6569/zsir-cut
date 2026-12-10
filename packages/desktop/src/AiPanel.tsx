@@ -780,7 +780,13 @@ export function useAiPanel({
                   const next =
                     (activeCandidate + (e.key === "ArrowDown" ? 1 : candidates.length - 1)) % candidates.length;
                   setActiveReference(next);
-                  document.getElementById(`${referenceList}-${next}`)?.scrollIntoView?.({ block: "nearest" });
+                  const option = document.getElementById(`${referenceList}-${next}`);
+                  const list = option?.offsetParent;
+                  if (option && list instanceof HTMLElement) {
+                    if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop;
+                    else if (option.offsetTop + option.offsetHeight > list.scrollTop + list.clientHeight)
+                      list.scrollTop = option.offsetTop + option.offsetHeight - list.clientHeight;
+                  }
                   return;
                 }
                 const candidate = candidates[activeCandidate];
@@ -821,7 +827,7 @@ export function useAiPanel({
                       aria-selected={index === activeCandidate}
                       tabIndex={-1}
                       key={candidate.text}
-                      onMouseDown={(event) => event.preventDefault()}
+                      onPointerDown={(event) => event.preventDefault()}
                       onClick={() => chooseReference(candidate)}
                     >
                       {candidate.label}

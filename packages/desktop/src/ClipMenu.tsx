@@ -2,6 +2,7 @@ import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { type ClipEdit, selectedClips, setClips } from "./clipProperties.js";
 import type { ProjectView } from "./connection.js";
+import { positionContextMenu } from "./positionContextMenu.js";
 import { displayKey } from "./settings-keymap.js";
 import { contains, timecode } from "./timeline.js";
 import { keyboardKey } from "./timelineActions.js";
@@ -93,13 +94,7 @@ export function ClipMenu({
   useLayoutEffect(() => {
     const element = menu.current;
     if (!element) return;
-    const place = () => {
-      const { width, height } = element.getBoundingClientRect();
-      const x = anchor.x + width <= window.innerWidth ? anchor.x : anchor.x - width;
-      const y = anchor.y + height <= window.innerHeight ? anchor.y : anchor.y - height;
-      element.style.left = `${Math.max(0, Math.min(x, window.innerWidth - width))}px`;
-      element.style.top = `${Math.max(0, Math.min(y, window.innerHeight - height))}px`;
-    };
+    const place = () => positionContextMenu(element, anchor);
     place();
     element.querySelector<HTMLButtonElement>("button")?.focus();
     const outside = (event: PointerEvent) => {

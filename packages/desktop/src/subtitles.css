@@ -89,11 +89,14 @@
   right: 6px;
   display: flex;
   visibility: hidden;
-  background: var(--panel);
 }
-.zc-sub-row:hover .zc-sub-actions,
 .zc-sub-row.is-editing .zc-sub-actions {
   visibility: visible;
+}
+@media (hover: hover) and (pointer: fine) {
+  .zc-sub-row:hover .zc-sub-actions {
+    visibility: visible;
+  }
 }
 .zc-sub-align {
   display: grid;
@@ -313,7 +316,7 @@
   position: absolute;
   right: var(--space-1);
   top: 50%;
-  transform: translateY(-50%);
+  translate: 0 -50%;
   width: var(--icon-btn-compact);
   height: var(--icon-btn-compact);
   padding: 0;
@@ -337,8 +340,10 @@
   background: var(--raised);
   white-space: nowrap;
 }
-.zc-sub-replace-actions .zc-btn:hover:not(:disabled) {
-  background: var(--raised-2);
+@media (hover: hover) and (pointer: fine) {
+  .zc-sub-replace-actions .zc-btn:hover:not(:disabled) {
+    background: var(--raised-2);
+  }
 }
 .zc-sub-replace-actions .zc-btn:disabled {
   opacity: 0.5;
@@ -652,6 +657,7 @@
 }
 
 .zc-sub-list {
+  scrollbar-gutter: stable;
   overflow-y: auto;
   min-height: 0;
 }
@@ -691,6 +697,14 @@
 }
 .zc-sub-row.is-current {
   box-shadow: inset 2px 0 var(--info);
+}
+.zc-sub-row.is-editing {
+  background: var(--raised);
+}
+.zc-sub-row .zc-sub-text:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: 1px;
+  border-radius: var(--radius-xs);
 }
 .zc-sub-row.is-running {
   opacity: 0.55;
@@ -733,9 +747,13 @@
   min-height: var(--icon-btn);
   cursor: pointer;
 }
-.zc-sub-parameters [role="menuitem"]:hover,
 .zc-sub-parameters [role="menuitem"]:focus-visible {
   background: var(--raised);
+}
+@media (hover: hover) and (pointer: fine) {
+  .zc-sub-parameters [role="menuitem"]:hover {
+    background: var(--raised);
+  }
 }
 .zc-sub-parameters [role="menuitem"]:disabled {
   color: var(--text-off);
@@ -744,8 +762,9 @@
 .zc-sub-menu {
   position: fixed;
   z-index: 30;
-  max-height: 80vh;
-  overflow-y: auto;
+  max-width: calc(100vw - 16px);
+  max-height: min(80vh, calc(100dvh - 16px));
+  overflow: auto;
 }
 fieldset.zc-sub-list {
   border: 0;
@@ -903,7 +922,7 @@ fieldset.zc-sub-list {
 .zc-sub-row {
   border: 0;
   border-radius: var(--radius-sm);
-  padding: 7px 6px;
+  padding: 7px 54px 7px 6px;
   min-height: 38px;
   background: transparent;
   gap: var(--space-2);
@@ -925,9 +944,6 @@ fieldset.zc-sub-list {
   visibility: visible;
 }
 .zc-sub-row.is-selected {
-  background: var(--raised);
-}
-.zc-sub-row.is-selected .zc-sub-actions {
   background: var(--raised);
 }
 .zc-sub-presets {
@@ -1037,4 +1053,10 @@ fieldset.zc-sub-list {
 .zc-sub-text-more > summary {
   color: var(--text-4);
   min-height: 24px;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .zc-sub-row .zc-sub-actions {
+    visibility: visible;
+  }
 }

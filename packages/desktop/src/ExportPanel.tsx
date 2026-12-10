@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { UiState } from "../../app-host/src/ui.js";
 import { Button } from "./ai-components.js";
 import { chapterTime } from "./chapters.js";
@@ -171,12 +171,32 @@ export function ExportPanel({
       mounted.current = false;
     };
   }, []);
+  const hasForeground = Boolean(editing || confirm);
+  useLayoutEffect(() => {
+    if (!settings.open) return;
+    const previous = document.activeElement;
+    dialog.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+    };
+  }, [settings.open]);
+  const foregroundTrigger = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!settings.open) return;
+    const panel = dialog.current;
+    const foreground = panel?.querySelector<HTMLElement>(".zc-export-confirm");
+    if (hasForeground && foreground) {
+      foreground.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
+    } else if (foregroundTrigger.current) {
+      const trigger = foregroundTrigger.current;
+      foregroundTrigger.current = null;
+      (trigger.isConnected && !trigger.matches(":disabled") ? trigger : panel)?.focus({ preventScroll: true });
+    }
+  }, [settings.open, hasForeground]);
   useEffect(() => {
     if (!settings.open) return;
-    const previous = document.activeElement as HTMLElement | null;
-    const foreground = dialog.current?.querySelector<HTMLElement>(".zc-export-confirm");
-    (foreground?.querySelector<HTMLElement>("input,button") ?? dialog.current)?.focus();
     const keyboard = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
       if (event.key === "Escape") {
         event.stopImmediatePropagation();
         event.preventDefault();
@@ -184,30 +204,30 @@ export function ExportPanel({
         else if (confirm) setConfirm(null);
         else change({ open: false });
       }
-      if (event.key === "Tab") {
-        const nodes = [
-          ...((
-            dialog.current?.querySelector<HTMLElement>(".zc-export-confirm") ?? dialog.current
-          )?.querySelectorAll<HTMLElement>(
-            'button:not(:disabled),input:not(:disabled),select:not(:disabled),summary,[tabindex="0"]',
-          ) ?? []),
-        ];
-        const first = nodes[0],
-          last = nodes.at(-1);
-        if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) {
-          event.preventDefault();
-          last?.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first?.focus();
-        }
+      if (event.key !== "Tab") return;
+      const scope = dialog.current?.querySelector<HTMLElement>(".zc-export-confirm") ?? dialog.current;
+      if (!scope) return;
+      const nodes = scope.querySelectorAll<HTMLElement>(
+        'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex="0"]',
+      );
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      const focused = document.activeElement;
+      const outside = !scope.contains(focused) || focused === scope;
+      const next = event.shiftKey
+        ? outside || focused === first
+          ? last
+          : null
+        : outside || focused === last
+          ? first
+          : null;
+      if (next) {
+        event.preventDefault();
+        next.focus({ preventScroll: true });
       }
     };
     window.addEventListener("keydown", keyboard, true);
-    return () => {
-      window.removeEventListener("keydown", keyboard, true);
-      previous?.focus();
-    };
+    return () => window.removeEventListener("keydown", keyboard, true);
   }, [settings.open, editing, confirm, change]);
   useEffect(() => {
     if (!settings.open) return;
@@ -381,7 +401,11 @@ export function ExportPanel({
       change({ active: null });
     }
   };
+  const rememberForegroundTrigger = () => {
+    foregroundTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  };
   const begin = (overlay?: OverlayView) => {
+    rememberForegroundTrigger();
     change({ sub: "overlays" });
     setEditing(overlay ?? "new");
     setName(overlay?.name ?? "字幕叠层");
@@ -469,8 +493,10 @@ export function ExportPanel({
     }
     if (selectedKey === "direct") {
       void run("direct", [...(settings.srt ? ["direct-srt"] : []), ...(settings.wav ? ["direct-audio-wav"] : [])]);
-    } else if (report?.items.some((item) => item.severity === "error")) setConfirm(destination);
-    else void run(destination.key, [destination.profile]);
+    } else if (report?.items.some((item) => item.severity === "error")) {
+      rememberForegroundTrigger();
+      setConfirm(destination);
+    } else void run(destination.key, [destination.profile]);
   };
   if (!settings.open) return null;
   return (
@@ -489,7 +515,7 @@ export function ExportPanel({
             <h2>导出</h2>
             <p className="zc-hint">把这一版交给剪辑软件继续做，或者只存成文件。</p>
           </div>
-          <IconButton icon="close" label="关闭导出" onClick={() => change({ open: false })} />
+          <IconButton icon="close" label="关闭导出" disabled={hasForeground} onClick={() => change({ open: false })} />
         </header>
         <fieldset className="zc-export-body" disabled={Boolean(editing || confirm)} aria-label="导出去处与预览">
           <div className="zc-export-left">
@@ -788,7 +814,7 @@ export function ExportPanel({
             </section>
           </div>
         </fieldset>
-        <footer className="zc-export-footer">
+        <footer className="zc-export-footer" ref={(element) => element?.toggleAttribute("inert", hasForeground)}>
           <div className="zc-export-feedback">
             {error && <p role="alert">{error}</p>}
             {selectedKey !== "overlays" && status(selectedKey)}

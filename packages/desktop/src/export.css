@@ -99,8 +99,10 @@
   font: inherit;
   cursor: pointer;
 }
-.zc-dest:hover {
-  background: var(--panel-2);
+@media (hover: hover) and (pointer: fine) {
+  .zc-dest:hover {
+    background: var(--panel-2);
+  }
 }
 .zc-dest.is-selected {
   border-color: var(--selection);
@@ -312,7 +314,7 @@
   z-index: 1;
   top: 50%;
   left: 50%;
-  transform: translate(-50%, -50%);
+  translate: -50% -50%;
   width: min(520px, 90vw);
   padding: var(--space-8);
   display: flex;

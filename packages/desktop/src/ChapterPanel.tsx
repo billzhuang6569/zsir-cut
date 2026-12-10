@@ -334,23 +334,31 @@ export function useChapterPanel({
                     </button>
                   )}
                   {editing === m.id ? (
-                    <input
-                      className="zc-input"
-                      aria-label="章节名称"
-                      value={draft}
-                      disabled={busy}
-                      ref={(input) => input?.focus()}
-                      onChange={(e) => setDraft(e.target.value)}
-                      onBlur={() => {
-                        if (draft !== m.title)
-                          void write({ op: "update_marker", marker_id: m.id, text: draft }, `重命名章节「${m.title}」`);
-                        else setEditing(null);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") e.currentTarget.blur();
-                        if (e.key === "Escape") setEditing(null);
-                      }}
-                    />
+                    <div className="zc-chapter-title-edit">
+                      <span className="zc-chapter-title" aria-hidden="true">
+                        {m.title}
+                      </span>
+                      <input
+                        className="zc-input"
+                        aria-label="章节名称"
+                        value={draft}
+                        disabled={busy}
+                        ref={(input) => input?.focus()}
+                        onChange={(e) => setDraft(e.target.value)}
+                        onBlur={() => {
+                          if (draft !== m.title)
+                            void write(
+                              { op: "update_marker", marker_id: m.id, text: draft },
+                              `重命名章节「${m.title}」`,
+                            );
+                          else setEditing(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") e.currentTarget.blur();
+                          if (e.key === "Escape") setEditing(null);
+                        }}
+                      />
+                    </div>
                   ) : (
                     <button
                       type="button"

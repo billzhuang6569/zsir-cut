@@ -299,10 +299,18 @@ it("keeps long subtitle text in flow beside seconds-only time and overlays actio
   expect(getComputedStyle(actions).visibility).toBe("hidden");
   expect(actions.querySelectorAll("button")).toHaveLength(2);
   expect(getComputedStyle(h.find("选择字幕 1")).fontWeight).toBe("400");
-  const hover = [...(style.sheet?.cssRules ?? [])].find(
-    (rule) => rule instanceof CSSStyleRule && rule.selectorText.includes(".zc-sub-row:hover .zc-sub-actions"),
-  ) as CSSStyleRule;
-  expect(hover.style.visibility).toBe("visible");
+  const finePointer = [...(style.sheet?.cssRules ?? [])].filter(
+    (rule): rule is CSSMediaRule =>
+      rule instanceof CSSMediaRule && rule.conditionText === "(hover: hover) and (pointer: fine)",
+  );
+  const hover = finePointer
+    .flatMap((rule) => [...rule.cssRules])
+    .find(
+      (rule): rule is CSSStyleRule =>
+        rule instanceof CSSStyleRule && rule.selectorText.includes(".zc-sub-row:hover .zc-sub-actions"),
+    );
+  expect(hover).toBeDefined();
+  expect(hover?.style.visibility).toBe("visible");
   await h.click("选择字幕 1");
   expect(row.classList.contains("is-selected")).toBe(true);
   expect(getComputedStyle(actions).visibility).toBe("visible");

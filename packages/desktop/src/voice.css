@@ -109,6 +109,9 @@
   accent-color: var(--accent);
 }
 .zc-voice-form.zc-panel-body .zc-slider output {
+  min-inline-size: 6ch;
+  text-align: end;
+  white-space: nowrap;
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--raised);

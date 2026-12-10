@@ -1,5 +1,7 @@
 .zc-command-palette {
   position: fixed;
+  transition: none;
+  animation: none;
   inset: 0;
   margin: auto;
   box-sizing: border-box;
@@ -11,6 +13,8 @@
 }
 
 .zc-command-palette::backdrop {
+  transition: none;
+  animation: none;
   background: rgb(0 0 0 / 45%);
 }
 
@@ -47,9 +51,13 @@
   border-radius: var(--radius-md);
 }
 
-.zc-command-palette [aria-selected="true"],
-.zc-command-palette [role="option"]:hover {
+.zc-command-palette [aria-selected="true"] {
   background: var(--line);
+}
+@media (hover: hover) and (pointer: fine) {
+  .zc-command-palette [role="option"]:hover {
+    background: var(--line);
+  }
 }
 
 .zc-command-palette [aria-disabled="true"] {

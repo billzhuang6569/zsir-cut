@@ -48,6 +48,9 @@ interface ReviewData {
   plan: ProjectView;
   session: { state: string; intent: string };
 }
+const reviewMotionMs = 150;
+const stepDelayMs = (index: number) => Math.min(40, Math.max(0, index) * 10);
+
 type Mode = "compare" | "plan" | "original";
 type Position = { track: string; start: string; end: string };
 const entityNames: Record<string, string> = {
@@ -240,7 +243,10 @@ export function ReviewView({
   }, [call, sessionId, state.project, sessionRevision, revision, retry, finishing]);
   useEffect(() => {
     if (phase !== "expanding" && phase !== "updating") return;
-    const timer = setTimeout(() => setPhase("ready"), reduced ? 150 : 320 + Math.max(0, freshSteps.length - 1) * 80);
+    const timer = setTimeout(
+      () => setPhase("ready"),
+      reviewMotionMs + (reduced ? 0 : stepDelayMs(freshSteps.length - 1)),
+    );
     return () => clearTimeout(timer);
   }, [phase, freshSteps, reduced]);
   const seek = (at: string) => {
@@ -312,13 +318,10 @@ export function ReviewView({
       };
       setSettled(view);
       setPhase("collapsing");
-      closingTimer.current = setTimeout(
-        () => {
-          latest.current.committed(view);
-          latest.current.close();
-        },
-        reduced ? 150 : 300,
-      );
+      closingTimer.current = setTimeout(() => {
+        latest.current.committed(view);
+        latest.current.close();
+      }, reviewMotionMs);
     } catch (cause) {
       if (!unmounted.current)
         setError(`方案已${approve ? "批准" : "拒绝"}，主工程读取失败，请退出对比后重试：${String(cause)}`);
@@ -348,7 +351,7 @@ export function ReviewView({
       data?.summary.steps
         .filter((step) => freshSteps.includes(step.revision.id))
         .findIndex((step) => step.keys.includes(key)) ?? -1;
-    return reduced ? "0ms" : `${Math.max(0, index) * 80}ms`;
+    return reduced ? "0ms" : `${stepDelayMs(index)}ms`;
   };
   const freshKeys = new Set(
     data?.summary.steps.filter((step) => freshSteps.includes(step.revision.id)).flatMap((step) => step.keys),
@@ -356,7 +359,7 @@ export function ReviewView({
   const appear = (key: string): CSSProperties =>
     freshKeys.has(key) && ["expanding", "updating"].includes(phase)
       ? {
-          animation: `${reduced ? "zc-review-fade-in 150ms" : "zc-review-appear 320ms"} ease-out both`,
+          animation: `${reduced ? "zc-review-fade-in" : "zc-review-appear"} ${reviewMotionMs}ms var(--ease-out) both`,
           animationDelay: delayFor(key),
         }
       : {};
@@ -413,7 +416,7 @@ export function ReviewView({
                   className={`zc-review-step${freshSteps.includes(step.revision.id) ? " is-new" : ""}`}
                   data-step={step.revision.id}
                   key={step.revision.id}
-                  style={{ animationDelay: reduced ? "0ms" : `${freshSteps.indexOf(step.revision.id) * 80}ms` }}
+                  style={{ animationDelay: reduced ? "0ms" : `${stepDelayMs(freshSteps.indexOf(step.revision.id))}ms` }}
                   onClick={() => {
                     if (point) seek(point.start);
                   }}
@@ -493,7 +496,7 @@ export function ReviewView({
                 disabled={finishing}
                 onClick={() => {
                   setMode(value);
-                  if (value === "compare") setPhase("expanding");
+                  if (value !== mode) setPhase("ready");
                 }}
               >
                 {label}

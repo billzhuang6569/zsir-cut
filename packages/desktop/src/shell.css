@@ -17,9 +17,11 @@ body {
   font-family: var(--font-sans);
   font-size: var(--body-size);
   line-height: var(--body-line);
+  font-variant-numeric: tabular-nums;
 }
 button {
   font: inherit;
+  font-variant-numeric: inherit;
   cursor: pointer;
 }
 button:disabled,
@@ -45,8 +47,10 @@ button[aria-disabled="true"],
     border-radius: var(--radius-full);
     background: var(--line-strong);
   }
-  ::-webkit-scrollbar-thumb:hover {
-    background: var(--text-off);
+  @media (hover: hover) and (pointer: fine) {
+    ::-webkit-scrollbar-thumb:hover {
+      background: var(--text-off);
+    }
   }
   ::-webkit-scrollbar-corner {
     background: transparent;
@@ -60,6 +64,9 @@ h3 {
   line-height: var(--heading-line);
 }
 :root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   /* Keep existing panels usable until their v3 passes. */
   --space-7: var(--space-3);
   --space-10: var(--space-5);
@@ -100,41 +107,166 @@ h3 {
   -webkit-user-select: none;
   user-select: none;
 }
-:is(.zc-btn, .zc-ibtn, .zc-tab, .zc-seg > button, .zc-rail-item, .zc-media-card):not(
-    :disabled,
-    [aria-disabled="true"]
+:where(
+    .zc-cue-menu,
+    .zc-sub-menu,
+    .zc-popover,
+    .zc-chat-refs,
+    .zc-sub-parameters [role="menu"],
+    .zc-chapter-menu[open] > div,
+    .zc-entry-menu,
+    .zc-chat-history
   ) {
-  transition:
-    filter 120ms ease,
-    transform 120ms ease,
-    background-color 120ms ease,
-    color 120ms ease;
+  --enter-scale: 0.96;
+  --enter-duration: 150ms;
+  transform-origin: var(--popover-origin, top left);
 }
-:is(.zc-btn, .zc-ibtn, .zc-tab, .zc-seg > button, .zc-rail-item, .zc-media-card):not(
-    :disabled,
-    [aria-disabled="true"]
-  ):hover {
-  filter: brightness(1.12);
+:where(.zc-export-panel, .zc-export-confirm, .zc-settings[open], .zc-voice-dialog[open]) {
+  --enter-scale: 0.97;
+  --enter-duration: 180ms;
+  transform-origin: center;
 }
-:is(.zc-btn, .zc-ibtn, .zc-tab, .zc-seg > button, .zc-rail-item, .zc-media-card):not(
-    :disabled,
-    [aria-disabled="true"]
-  ):active {
-  transform: scale(0.97);
-}
-@media (prefers-reduced-motion: reduce) {
-  :is(.zc-btn, .zc-ibtn, .zc-tab, .zc-seg > button, .zc-rail-item, .zc-media-card):not(
-      :disabled,
-      [aria-disabled="true"]
+@media (prefers-reduced-motion: no-preference) {
+  :where(
+      .zc-btn,
+      .zc-ibtn,
+      .zc-icon-btn,
+      .zc-tool,
+      .zc-tab,
+      .zc-seg > button,
+      .zc-rail-item .tile,
+      button.zc-q-option,
+      .zc-q-skip,
+      .zc-q-next,
+      button.zc-chip,
+      .zc-chip button,
+      .zc-chat-ref,
+      button.zc-step,
+      .zc-activity-step summary,
+      .zc-draft-select,
+      .zc-media-card,
+      .zc-filmstrip > header button,
+      .zc-dest,
+      .zc-sub-animation-cell,
+      .zc-sub-align button,
+      .zc-clip-parameter-switch button,
+      .zc-chapter-menu summary,
+      .zc-review-step
     ) {
-    transition: none;
+    transition:
+      transform 140ms var(--ease-out),
+      background-color 140ms ease,
+      color 140ms ease,
+      border-color 140ms ease;
   }
-  :is(.zc-btn, .zc-ibtn, .zc-tab, .zc-seg > button, .zc-rail-item, .zc-media-card):not(
-      :disabled,
-      [aria-disabled="true"]
-    ):active {
-    transform: none;
+  /* Selection and transport feedback must update on the same frame as keyboard commands. */
+  :where(
+      [aria-pressed],
+      [aria-checked],
+      [aria-selected],
+      .zc-seg > button,
+      .zc-rail-item .tile,
+      .zc-media-card,
+      .zc-q-option,
+      .zc-toolbar button,
+      .zc-chat-actions .zc-ibtn,
+      .zc-track-buttons .zc-ibtn
+    ) {
+    transition-property: transform;
   }
+  :where(
+      .zc-btn,
+      .zc-ibtn,
+      .zc-icon-btn,
+      .zc-tool,
+      .zc-tab,
+      .zc-seg > button,
+      button.zc-q-option,
+      .zc-q-skip,
+      .zc-q-next,
+      button.zc-chip,
+      .zc-chip button,
+      .zc-chat-ref,
+      button.zc-step,
+      .zc-activity-step summary,
+      .zc-draft-select,
+      .zc-media-card,
+      .zc-filmstrip > header button,
+      .zc-dest,
+      .zc-sub-animation-cell,
+      .zc-sub-align button,
+      .zc-clip-parameter-switch button,
+      .zc-chapter-menu summary,
+      .zc-review-step
+    ):active:not(:disabled, :focus-visible, [aria-disabled="true"]),
+  .zc-rail-item:active:not(:disabled, :focus-visible, [aria-disabled="true"]) .tile {
+    transform: scale(0.97);
+  }
+
+  :where(
+      .zc-cue-menu,
+      .zc-sub-menu,
+      .zc-popover,
+      .zc-chat-refs,
+      .zc-sub-parameters [role="menu"],
+      .zc-chapter-menu[open] > div,
+      .zc-entry-menu,
+      .zc-chat-history,
+      .zc-export-panel,
+      .zc-export-confirm,
+      .zc-settings[open],
+      .zc-voice-dialog[open]
+    ) {
+    transition:
+      opacity var(--enter-duration) var(--ease-out),
+      transform var(--enter-duration) var(--ease-out);
+  }
+  :is(.zc-settings, .zc-voice-dialog)::backdrop,
+  .zc-export-backdrop {
+    transition: background-color 180ms var(--ease-out);
+  }
+  @starting-style {
+    :where(
+        .zc-cue-menu,
+        .zc-sub-menu,
+        .zc-popover,
+        .zc-chat-refs,
+        .zc-sub-parameters [role="menu"],
+        .zc-chapter-menu[open] > div,
+        .zc-entry-menu,
+        .zc-chat-history,
+        .zc-export-panel,
+        .zc-export-confirm,
+        .zc-settings[open],
+        .zc-voice-dialog[open]
+      ) {
+      opacity: 0;
+      transform: scale(var(--enter-scale));
+    }
+    :is(.zc-settings, .zc-voice-dialog)::backdrop,
+    .zc-export-backdrop {
+      background-color: transparent;
+    }
+  }
+}
+:where(.zc-icon, .zc-chip, .zc-dot, .zc-rail-item .tile, .zc-q-badge, .zc-export-step, .zc-app-tile) {
+  flex-shrink: 0;
+}
+:is(
+    input,
+    textarea,
+    select,
+    kbd,
+    output,
+    time,
+    button,
+    .zc-meta,
+    .zc-chip,
+    .zc-sub-row,
+    .zc-step,
+    .zc-history-progress
+  ) {
+  font-variant-numeric: tabular-nums;
 }
 /* Keep selection exceptions together; chrome remains non-selectable. */
 .zc-shell input,
@@ -200,11 +332,15 @@ h3 {
   justify-content: center;
   border-radius: var(--radius-md);
 }
-.zc-rail-item:hover {
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .zc-rail-item:hover {
+    color: var(--text);
+  }
 }
-.zc-rail-item:hover .tile {
-  background: var(--panel-2);
+@media (hover: hover) and (pointer: fine) {
+  .zc-rail-item:hover .tile {
+    background: var(--panel-2);
+  }
 }
 .zc-rail-item.is-active {
   color: var(--text);
@@ -235,10 +371,14 @@ h3 {
   background: var(--bg);
   z-index: 4;
 }
-.zc-layout-divider:hover,
 .zc-layout-divider:focus-visible,
 .zc-layout-divider[data-dragging="true"] {
   background: var(--line-strong);
+}
+@media (hover: hover) and (pointer: fine) {
+  .zc-layout-divider:hover {
+    background: var(--line-strong);
+  }
 }
 .zc-layout-left_width {
   grid-column: 3;
@@ -326,8 +466,10 @@ h3 {
   font-size: 13px;
   cursor: pointer;
 }
-.zc-tab:hover {
-  color: var(--text-2);
+@media (hover: hover) and (pointer: fine) {
+  .zc-tab:hover {
+    color: var(--text-2);
+  }
 }
 .zc-tab[aria-selected="true"],
 .zc-tab.is-active {
@@ -347,6 +489,7 @@ h3 {
 .zc-seg {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 2px;
   margin: 0;
   padding: 3px;
@@ -368,6 +511,11 @@ h3 {
   font-size: 12px;
   cursor: pointer;
 }
+@media (hover: hover) and (pointer: fine) {
+  .zc-seg > button:hover:not(:disabled, [aria-disabled="true"]) {
+    color: var(--text);
+  }
+}
 .zc-seg > button[aria-pressed="true"],
 .zc-seg > button.is-active {
   background: var(--raised-2);
@@ -376,6 +524,13 @@ h3 {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+:where(input, textarea, select):focus-visible {
+  outline-offset: 1px;
+}
+:where(input[type="range"]) {
+  accent-color: var(--accent);
+  cursor: ew-resize;
 }
 .zc-toolbar {
   display: flex;

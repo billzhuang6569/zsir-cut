@@ -90,6 +90,7 @@ export function Clip({
   onKeyDown,
   cueKey,
   aiLabel,
+  connectionHint,
 }: {
   kind: string;
   label: string;
@@ -101,6 +102,7 @@ export function Clip({
   selectionId?: string;
   cueKey?: string;
   aiLabel?: string | undefined;
+  connectionHint?: string | undefined;
   onDoubleClick?: React.MouseEventHandler<HTMLButtonElement>;
   onContextMenu?: React.MouseEventHandler<HTMLButtonElement>;
   onKeyDown?: React.KeyboardEventHandler<HTMLButtonElement> | undefined;
@@ -111,7 +113,8 @@ export function Clip({
       data-selection-id={selectionId}
       data-cue-key={cueKey}
       data-ai-change={aiLabel}
-      title={aiLabel ? `${label} · ${aiLabel}` : label}
+      data-can-reset-connection={connectionHint ? true : undefined}
+      title={[label, aiLabel, connectionHint].filter(Boolean).join(" · ")}
       aria-label={label}
       onClick={onClick}
       onDoubleClick={onDoubleClick}

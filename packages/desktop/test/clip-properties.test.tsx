@@ -199,8 +199,9 @@ it("shows configured keys, flips at the edges, moves focus, and dismisses on Esc
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 160, height: 100 } as DOMRect);
   await mountMenu(project, ["video"], undefined, innerWidth - 5, innerHeight - 5);
   const menu = required(document.querySelector<HTMLElement>('[role="menu"]'), "menu");
-  expect(menu.style.left).toBe(`${innerWidth - 165}px`);
-  expect(menu.style.top).toBe(`${innerHeight - 105}px`);
+  expect(menu.style.left).toBe(`${innerWidth - 168}px`);
+  expect(menu.style.top).toBe(`${innerHeight - 108}px`);
+  expect(menu.style.getPropertyValue("--popover-origin")).toBe("160px 100px");
   const lift = button("删除留空隙");
   expect(lift.querySelector("kbd")?.textContent).toBe("⇧⌫");
   expect(document.activeElement).toBe(lift);

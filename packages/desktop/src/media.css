@@ -26,6 +26,7 @@
   gap: var(--space-5);
 }
 .zc-media-card {
+  border-radius: var(--radius-md);
   min-width: 0;
   text-align: left;
   border: 0;
@@ -117,6 +118,15 @@
 }
 .zc-media-list .zc-media-card[aria-pressed="true"] {
   background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--selection);
+}
+@media (hover: hover) and (pointer: fine) {
+  .zc-media-card:not([aria-pressed="true"]):hover .zc-media-film {
+    box-shadow: 0 0 0 1px var(--line-strong);
+  }
+  .zc-media-list .zc-media-card:not([aria-pressed="true"]):hover {
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
 }
 .zc-media-list .zc-media-card > span {
   overflow: hidden;
@@ -478,8 +488,12 @@
   text-align: left;
   cursor: pointer;
 }
+.zc-filmstrip > header button {
+  font-weight: 600;
+  color: var(--text-2);
+}
 .zc-filmstrip > header button[aria-pressed="true"] {
-  font-weight: 700;
+  color: var(--text);
 }
 .zc-filmstrip-usage {
   white-space: nowrap;
@@ -520,11 +534,25 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 6px;
+  width: 12px;
   transform: translateX(-50%);
-  background: #ffcf45;
   cursor: ew-resize;
-  z-index: 2;
+  z-index: 4;
+}
+.zc-filmstrip-handle::after {
+  content: "";
+  position: absolute;
+  inset: 0 4px;
+  background: #ffcf45;
+  pointer-events: none;
+}
+.zc-filmstrip-handle:active::after {
+  inset-inline: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .zc-filmstrip-handle:hover::after {
+    inset-inline: 2px;
+  }
 }
 .zc-filmstrip-cell .zc-media-skim-line {
   z-index: 3;

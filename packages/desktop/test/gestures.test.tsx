@@ -1531,7 +1531,17 @@ it.each([false, true])(
     await act(render);
     await magneticOn();
     const connection = get('[data-selection-id="manual-pin"]');
-    expect(get('[data-connected-clip="manual-pin"]').dataset.connectionParent).toBe("c1");
+    const pin = get('[data-connected-clip="manual-pin"]');
+    expect(pin.dataset.connectionParent).toBe("c1");
+    expect(pin.hasAttribute("data-highlighted")).toBe(false);
+    await pointer(connection, "pointerover", 220, 135);
+    expect(pin.hasAttribute("data-highlighted")).toBe(true);
+    await pointer(timeline(), "pointerleave", 0, 0);
+    expect(pin.hasAttribute("data-highlighted")).toBe(false);
+    await act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", ctrlKey: true, altKey: true })));
+    expect(pin.hasAttribute("data-highlighted")).toBe(true);
+    await act(() => window.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", ctrlKey: true })));
+    expect(pin.hasAttribute("data-highlighted")).toBe(false);
     const clickX = 80 + 216;
     await pointer(connection, "pointerdown", clickX, 135, { ctrlKey: true, altKey: true });
     await click(connection, { clientX: clickX, ctrlKey: true, altKey: true });

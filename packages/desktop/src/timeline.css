@@ -16,9 +16,11 @@
   cursor: pointer;
   padding: 0;
 }
-.zc-ibtn:hover {
-  background: var(--raised);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .zc-ibtn:hover {
+    background: var(--raised);
+    color: var(--text);
+  }
 }
 .zc-ibtn[aria-pressed="true"] {
   background: var(--raised-2);
@@ -315,8 +317,10 @@
   touch-action: none;
   z-index: 2;
 }
-.zc-chapter-edge:hover {
-  background: var(--selection);
+@media (hover: hover) and (pointer: fine) {
+  .zc-chapter-edge:hover {
+    background: var(--selection);
+  }
 }
 .zc-chapter-bar.is-alternate {
   background: var(--line-strong);
@@ -383,7 +387,7 @@
   bottom: 0;
   width: 1px;
   background: var(--accent);
-  box-shadow: 0 0 5px color-mix(in srgb, var(--accent) 52%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg) 72%, transparent);
   pointer-events: none;
   z-index: 5;
 }
@@ -401,6 +405,8 @@
   font: var(--mono-sm-size) / 1.4 var(--font-mono);
   font-variant-numeric: tabular-nums;
   max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: hidden;
   overflow-wrap: anywhere;
   pointer-events: none;
 }
@@ -452,12 +458,17 @@
   background: color-mix(in srgb, var(--bg) 45%, transparent);
   opacity: 0;
 }
-.zc-clip:is(:hover, :focus-visible, .is-selected) .zc-trim-handle {
+.zc-clip:is(:focus-visible, .is-selected) .zc-trim-handle {
   opacity: 1;
 }
-.zc-trim-handle:hover {
-  background: var(--accent);
-  color: var(--on-primary);
+@media (hover: hover) and (pointer: fine) {
+  .zc-clip:hover .zc-trim-handle {
+    opacity: 1;
+  }
+  .zc-trim-handle:hover {
+    background: var(--accent);
+    color: var(--on-primary);
+  }
 }
 .zc-trim-handle.is-blocked {
   cursor: not-allowed;
@@ -477,6 +488,9 @@
 
 .zc-cue-menu {
   position: fixed;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
   z-index: 10;
   padding: var(--space-1);
   border: 1px solid var(--line);
@@ -756,7 +770,11 @@
 }
 .zc-blade-line.is-snapped {
   border-left-style: solid;
-  box-shadow: 0 0 5px var(--accent);
+  filter: drop-shadow(1px 0 var(--bg));
+}
+.zc-blade-line[data-label-side="left"] output {
+  left: auto;
+  right: var(--space-1);
 }
 .zc-blade-line output {
   position: absolute;
@@ -772,9 +790,11 @@
   white-space: nowrap;
 }
 
-.zc-seam:hover,
-.zc-seam.is-selected:hover {
-  background: var(--selection);
+@media (hover: hover) and (pointer: fine) {
+  .zc-seam:hover,
+  .zc-seam.is-selected:hover {
+    background: var(--selection);
+  }
 }
 .zc-seam.is-blocked {
   background: var(--attention);
@@ -960,9 +980,14 @@
   touch-action: none;
 }
 
-.zc-track-resize:hover,
-.zc-track-resize:focus-visible {
+.zc-track-resize:focus-visible,
+.zc-track-resize[data-dragging="true"] {
   background: var(--focus);
+}
+@media (hover: hover) and (pointer: fine) {
+  .zc-track-resize:hover {
+    background: var(--focus);
+  }
 }
 
 .zc-track-lane.is-track-locked {
@@ -1099,7 +1124,7 @@
   position: absolute;
   width: 1px;
   background: color-mix(in srgb, var(--attention) 74%, var(--text));
-  opacity: 0.8;
+  opacity: 0.75;
   pointer-events: none;
 }
 .zc-connection-pin::after {
@@ -1115,4 +1140,20 @@
 .zc-connection-pin.is-above::after {
   top: auto;
   bottom: -2px;
+}
+
+.zc-connection-pin[data-highlighted] {
+  background: var(--accent);
+  opacity: 1;
+  box-shadow: 0 0 0 1px var(--bg);
+  z-index: 1;
+}
+.zc-connection-pin[data-highlighted]::after {
+  box-shadow:
+    0 0 0 1px var(--bg),
+    0 0 0 2px var(--accent);
+}
+.zc-timeline[data-reset-connection] .zc-clip[data-can-reset-connection],
+.zc-timeline[data-reset-connection] .zc-clip[data-can-reset-connection] .zc-trim-handle {
+  cursor: crosshair;
 }

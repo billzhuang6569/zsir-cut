@@ -2,6 +2,7 @@ import { type PointerEvent, useCallback, useLayoutEffect, useRef, useState } fro
 import { createPortal } from "react-dom";
 import type { ClipEdit } from "./clipProperties.js";
 import { IconButton } from "./components.js";
+import { positionContextMenu } from "./positionContextMenu.js";
 import type { TrackView } from "./timeline.js";
 
 export function TrackHead({
@@ -39,20 +40,24 @@ export function TrackHead({
     input?.select();
   }, []);
   const popup = useRef<HTMLDivElement>(null);
+  const [resizing, setResizing] = useState(false);
   const drag = useRef<{ pointer: number; y: number; height: number } | null>(null);
 
   useLayoutEffect(() => {
     const element = popup.current;
     if (!menu || !element) return;
-    const { width, height } = element.getBoundingClientRect();
-    element.style.left = `${Math.max(0, Math.min(menu.x, window.innerWidth - width))}px`;
-    element.style.top = `${Math.max(0, Math.min(menu.y, window.innerHeight - height))}px`;
-    element.querySelector("button")?.focus();
+    const place = () => positionContextMenu(element, menu);
+    place();
+    element.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     const outside = (event: globalThis.PointerEvent) => {
       if (event.target instanceof Node && !element.contains(event.target)) setMenu(null);
     };
     window.addEventListener("pointerdown", outside, true);
-    return () => window.removeEventListener("pointerdown", outside, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("resize", place);
+    };
   }, [menu]);
 
   const beginRename = () => {
@@ -73,6 +78,7 @@ export function TrackHead({
     if (drag.current?.pointer !== event.pointerId) return;
     const { y, height } = drag.current;
     drag.current = null;
+    setResizing(false);
     resize(
       commit && event.clientY !== y ? Math.max(30, Math.min(240, Math.round(height + event.clientY - y))) : undefined,
       commit,
@@ -185,12 +191,15 @@ export function TrackHead({
       <button
         type="button"
         className="zc-track-resize"
+        data-dragging={resizing || undefined}
         aria-label="调整轨道高度"
         onPointerDown={(event) => {
-          if (event.button !== 0) return;
+          if (event.button !== 0 || drag.current) return;
           const row = event.currentTarget.closest(".zc-track");
           if (!row) return;
           drag.current = { pointer: event.pointerId, y: event.clientY, height: row.getBoundingClientRect().height };
+          setResizing(true);
+          event.currentTarget.focus({ preventScroll: true });
           event.currentTarget.setPointerCapture?.(event.pointerId);
         }}
         onPointerMove={(event) => {
@@ -202,6 +211,16 @@ export function TrackHead({
         onPointerCancel={(event) => finishResize(event, false)}
         onLostPointerCapture={(event) => finishResize(event, false)}
         onKeyDown={(event) => {
+          if (event.key === "Escape" && drag.current) {
+            event.preventDefault();
+            event.stopPropagation();
+            const { pointer } = drag.current;
+            drag.current = null;
+            setResizing(false);
+            resize(undefined, false);
+            if (event.currentTarget.hasPointerCapture?.(pointer)) event.currentTarget.releasePointerCapture(pointer);
+            return;
+          }
           if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
           event.preventDefault();
           const height = event.currentTarget.closest(".zc-track")?.getBoundingClientRect().height ?? 30;

@@ -6,18 +6,15 @@
   flex-direction: column;
   overflow: hidden;
   padding: 0 var(--space-4) var(--space-3);
-  --review-duration: 320ms;
+  --review-duration: 150ms;
   --review-enter: zc-review-expand;
-  --review-exit: zc-review-collapse;
+  --review-exit: zc-review-fade-out;
 }
 .zc-review-timeline > .zc-toolbar {
   flex-shrink: 0;
   min-height: var(--toolbar-h);
   border: 0;
   padding: 0;
-}
-.zc-review-timeline[data-phase="collapsing"] {
-  --review-duration: 300ms;
 }
 .zc-review-scroll {
   overflow: auto;
@@ -69,9 +66,6 @@
   height: calc(50% - 1px);
   background: var(--lane);
   border-radius: var(--radius-xs);
-  transition:
-    height var(--review-duration) ease-out,
-    opacity var(--review-duration) ease-out;
 }
 .zc-review-lane.is-original {
   top: 0;
@@ -90,9 +84,6 @@
   text-align: left;
   font-family: inherit;
   cursor: pointer;
-  transition:
-    left var(--review-duration) ease-out,
-    width var(--review-duration) ease-out;
 }
 .zc-review-timeline[data-mode="compare"] .zc-wave {
   top: 50%;
@@ -119,9 +110,6 @@
   background: color-mix(in srgb, currentColor 18%, transparent);
   color: var(--accent);
   cursor: pointer;
-  transition:
-    left var(--review-duration) ease-out,
-    width var(--review-duration) ease-out;
 }
 .zc-review-outline.is-original {
   top: 0;
@@ -141,17 +129,14 @@
   color: var(--accent);
 }
 .zc-review-timeline[data-phase="expanding"][data-mode="compare"] .zc-review-lane {
-  animation: var(--review-enter) var(--review-duration) ease-out both;
+  animation: var(--review-enter) var(--review-duration) var(--ease-out) both;
 }
 .zc-review-timeline[data-phase="expanding"] .zc-review-outline {
-  animation: zc-review-appear var(--review-duration) ease-out both;
+  animation: zc-review-appear var(--review-duration) var(--ease-out) both;
 }
 .zc-review-timeline[data-phase="collapsing"] .zc-review-lane.is-original,
 .zc-review-timeline[data-phase="collapsing"] .zc-review-outline {
-  animation: var(--review-exit) var(--review-duration) ease-out both;
-}
-.zc-review-timeline[data-phase="collapsing"] .zc-review-lane.is-plan {
-  height: 100%;
+  animation: var(--review-exit) var(--review-duration) var(--ease-out) both;
 }
 .zc-review-playhead {
   position: absolute;
@@ -205,23 +190,17 @@
   flex-wrap: wrap;
 }
 .zc-review-step.is-new {
-  animation: zc-review-appear 320ms ease-out both;
+  animation: zc-review-appear 150ms var(--ease-out) both;
 }
 @keyframes zc-review-expand {
   from {
-    transform: scaleY(0);
-    opacity: 0;
-  }
-}
-@keyframes zc-review-collapse {
-  to {
-    transform: scaleY(0);
+    transform: scaleY(0.96);
     opacity: 0;
   }
 }
 @keyframes zc-review-appear {
   from {
-    transform: scale(0.98);
+    transform: scale(0.96);
     opacity: 0;
   }
 }
@@ -236,19 +215,13 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .zc-review-timeline .zc-review-lane,
-  .zc-review-timeline .zc-review-lane .zc-clip,
-  .zc-review-timeline .zc-review-outline {
-    transition: opacity 150ms ease-out;
-  }
   .zc-review-timeline[data-phase] {
     --review-duration: 150ms;
     --review-enter: zc-review-fade-in;
-    --review-exit: zc-review-fade-out;
   }
   .zc-review-timeline[data-phase="expanding"] .zc-review-outline,
   .zc-review-step.is-new {
-    animation: zc-review-fade-in 150ms ease-out both;
+    animation: zc-review-fade-in 150ms var(--ease-out) both;
   }
 }
 

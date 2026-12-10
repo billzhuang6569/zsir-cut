@@ -251,6 +251,13 @@ it("refreshes decisions, auditions a source anchor, and answers each card while 
   expect(region("待你决定").compareDocumentPosition(region("许可")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const applied = region("问题 applied");
   expect(applied.querySelector(".zc-q-option")?.textContent).toBe("保留 · 推荐保持原意");
+  const firstOption = button("保留 · 推荐保持原意", applied);
+  button("稍后", applied).focus();
+  await act(() => {
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true }));
+  });
+  expect(document.activeElement).toBe(firstOption);
+  expect(call.mock.calls.filter(([verb]) => verb === "answer")).toHaveLength(0);
   expect(applied.textContent).toContain("这是原话");
   expect(applied.textContent).not.toContain("字幕已改字");
   await click(button("源素材 00:00:09:00", applied));
