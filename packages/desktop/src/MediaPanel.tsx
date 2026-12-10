@@ -560,7 +560,7 @@ export function useMediaPanel({
       {error && <p role="alert">{error}</p>}
       <div
         className={list ? "zc-media-list" : "zc-media-grid"}
-        style={{ gridTemplateColumns: `repeat(auto-fill,minmax(${Math.max(100, size - 40)}px,1fr))` }}
+        style={{ gridTemplateColumns: `repeat(auto-fill,minmax(min(100%,${Math.max(100, size - 40)}px),1fr))` }}
       >
         {visible.map((m) => (
           <button

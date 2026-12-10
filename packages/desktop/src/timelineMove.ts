@@ -15,6 +15,7 @@ import {
   mul,
   parseRational,
   pixelAt,
+  pixelRational,
   printRational,
   rational,
   sourceAt,
@@ -52,7 +53,7 @@ export function moveTarget(
   snap: boolean,
   playhead: string,
 ) {
-  const to = add(group.earliest, div(rational(BigInt(Math.round(pixels))), rational(BigInt(scale))));
+  const to = add(group.earliest, div(rational(BigInt(Math.round(pixels))), pixelRational(scale)));
   return snapEdges(
     project,
     group.moving.map((clip) => clip.id),

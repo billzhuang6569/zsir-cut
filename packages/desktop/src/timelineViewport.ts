@@ -1,5 +1,28 @@
 import { type RefObject, useLayoutEffect, useState } from "react";
 
+import { div, numberOf, parseRational, pixelRational } from "./timeline.js";
+
+export function fitTimelineScale(width: number, labelWidth: number, duration: string): number | null {
+  const available = width - labelWidth;
+  const length = parseRational(duration, true);
+  return available > 0 && length.numerator > 0n ? numberOf(div(pixelRational(available), length)) : null;
+}
+
+export function followPlayheadTarget(
+  position: number,
+  scroll: number,
+  width: number,
+  maxScroll: number,
+  forward: boolean,
+): number | null {
+  if (width <= 0 || maxScroll <= 0) return null;
+  const edge = Math.min(80, width / 5);
+  const outside = position < scroll || position > scroll + width;
+  if (!outside && (forward ? position < scroll + width - edge : position > scroll + edge)) return null;
+  const target = Math.max(0, Math.min(maxScroll, position - width / 2));
+  return Math.abs(target - scroll) >= 1 ? target : null;
+}
+
 export type PixelWindow = { left: number; right: number };
 
 export function useTimelineViewport(

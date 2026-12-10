@@ -158,24 +158,27 @@ export function scrollTimelineEdge(element: HTMLElement, x: number, y: number) {
   return previous !== element.scrollLeft;
 }
 
-export const pixelAt = (at: string, scale: number) => numberOf(mul(parseRational(at, true), rational(BigInt(scale))));
+export const pixelAt = (at: string, scale: number) => numberOf(mul(parseRational(at, true), pixelRational(scale)));
 export const frameTime = (frame: bigint, rate: string) =>
   printRational(div(rational(frame < 0n ? 0n : frame), parseRational(rate)), true);
 export const frameAt = (at: string, rate: string) => floor(mul(parseRational(at, true), parseRational(rate)));
-export function pointerFrameTime(pixels: number, scale: number, rate: string): string {
-  // Preserve fractional browser pixels without rounding across a frame boundary.
-  const [decimal = "0", exponent = "0"] = Math.max(0, pixels).toString().split("e");
+// Browser geometry can be fractional at a fitted zoom. Convert once at the geometry boundary.
+export function pixelRational(pixels: number): Rational {
+  if (Number.isInteger(pixels)) return rational(BigInt(pixels));
+  const [decimal = "0", exponent = "0"] = pixels.toString().split("e");
   const [whole = "0", fraction = ""] = decimal.split(".");
   const power = Number(exponent) - fraction.length;
-  const position = rational(
-    BigInt(whole + fraction) * 10n ** BigInt(Math.max(0, power)),
-    10n ** BigInt(Math.max(0, -power)),
-  );
-  const time = div(position, rational(BigInt(scale)));
+  return rational(BigInt(whole + fraction) * 10n ** BigInt(Math.max(0, power)), 10n ** BigInt(Math.max(0, -power)));
+}
+export function pointerFrameTime(pixels: number, scale: number, rate: string): string {
+  const time = div(pixelRational(Math.max(0, pixels)), pixelRational(scale));
   return frameTime(floor(mul(time, parseRational(rate))), rate);
 }
 export function pointerTime(pixels: number, scale: number, rate: string): string {
-  const time = div(rational(BigInt(Math.max(0, Math.round(pixels * 1000)))), rational(BigInt(scale * 1000)));
+  const time = div(
+    rational(BigInt(Math.max(0, Math.round(pixels * 1000)))),
+    mul(pixelRational(scale), rational(1000n)),
+  );
   return frameTime(floor(add(mul(time, parseRational(rate)), rational(1n, 2n))), rate);
 }
 export function timecode(at: string, timeline: TimelineView) {
@@ -188,12 +191,13 @@ export function timecode(at: string, timeline: TimelineView) {
 }
 export function rulerTicks(width: number, scale: number, rate: string, left = 0, right = width) {
   const fps = parseRational(rate);
-  const seconds = [1n, 2n, 5n, 10n].find((step) => step * BigInt(scale) >= 96n);
+  const pixelsPerSecond = pixelRational(scale);
+  const seconds = [1n, 2n, 5n, 10n].find((step) => Number(step) * scale >= 96);
   const frames =
     seconds !== undefined && scale <= 96
       ? ceil(mul(rational(seconds), fps))
-      : ceil(div(mul(rational(96n), fps), rational(BigInt(scale) * 5n))) * 5n;
-  const spacing = numberOf(div(mul(rational(frames), rational(BigInt(scale))), fps));
+      : ceil(div(mul(rational(96n), fps), mul(pixelsPerSecond, rational(5n)))) * 5n;
+  const spacing = numberOf(div(mul(rational(frames), pixelsPerSecond), fps));
   const first = Math.max(0, Math.floor(left / spacing)) * 5;
   const end = Math.min(Math.ceil(width / spacing), Math.ceil(right / spacing)) * 5;
   return Array.from({ length: Math.max(0, end - first) }, (_, offset) => {

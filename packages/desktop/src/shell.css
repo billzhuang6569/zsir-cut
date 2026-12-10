@@ -8,6 +8,7 @@ body,
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
+  color-scheme: dark;
 }
 body {
   margin: 0;
@@ -19,6 +20,37 @@ body {
 }
 button {
   font: inherit;
+  cursor: pointer;
+}
+button:disabled,
+button[aria-disabled="true"],
+.zc-shell button:is(:disabled, [aria-disabled="true"]) {
+  cursor: not-allowed;
+}
+
+:where(*) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+@supports selector(::-webkit-scrollbar) {
+  :where(*) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-thumb {
+    border-radius: var(--radius-full);
+    background: var(--line-strong);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--text-off);
+  }
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
 }
 h2,
 h3 {
@@ -41,6 +73,7 @@ h3 {
   --track-video-h: 54px;
   --track-audio-h: var(--track-h);
   --track-subtitle-h: 26px;
+  --card-edge: inset 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent);
 }
 .zc-shell {
   -webkit-user-select: none;
@@ -67,8 +100,41 @@ h3 {
   -webkit-user-select: none;
   user-select: none;
 }
-.zc-shell button:not(:disabled, .zc-chapter-edge, .zc-seam, .zc-playhead, .zc-subtitle-hit) {
-  cursor: default;
+:is(.zc-btn, .zc-ibtn, .zc-tab, .zc-seg > button, .zc-rail-item, .zc-media-card):not(
+    :disabled,
+    [aria-disabled="true"]
+  ) {
+  transition:
+    filter 120ms ease,
+    transform 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
+}
+:is(.zc-btn, .zc-ibtn, .zc-tab, .zc-seg > button, .zc-rail-item, .zc-media-card):not(
+    :disabled,
+    [aria-disabled="true"]
+  ):hover {
+  filter: brightness(1.12);
+}
+:is(.zc-btn, .zc-ibtn, .zc-tab, .zc-seg > button, .zc-rail-item, .zc-media-card):not(
+    :disabled,
+    [aria-disabled="true"]
+  ):active {
+  transform: scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.zc-btn, .zc-ibtn, .zc-tab, .zc-seg > button, .zc-rail-item, .zc-media-card):not(
+      :disabled,
+      [aria-disabled="true"]
+    ) {
+    transition: none;
+  }
+  :is(.zc-btn, .zc-ibtn, .zc-tab, .zc-seg > button, .zc-rail-item, .zc-media-card):not(
+      :disabled,
+      [aria-disabled="true"]
+    ):active {
+    transform: none;
+  }
 }
 /* Keep selection exceptions together; chrome remains non-selectable. */
 .zc-shell input,
@@ -201,6 +267,9 @@ h3 {
 .zc-muted {
   color: var(--text-4);
   font-family: var(--font-mono);
+}
+:is(.zc-functions, .zc-parameters, .zc-viewer, .zc-timeline-card) {
+  box-shadow: var(--card-edge);
 }
 .zc-functions,
 .zc-parameters {
@@ -386,7 +455,7 @@ h3 {
 }
 
 .zc-editor .zc-toolbar {
-  overflow-x: auto;
+  flex-wrap: wrap;
   min-width: 0;
   padding-inline: var(--space-2);
 }
@@ -401,7 +470,6 @@ h3 {
   flex-shrink: 0;
   background: var(--panel);
   width: 100%;
-  justify-content: center;
 }
 .zc-picture {
   border-radius: var(--radius-md);
@@ -424,6 +492,9 @@ output {
   gap: 10px;
 }
 .zc-menubar strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--body-size);
   font-weight: 600;
   white-space: nowrap;
@@ -453,6 +524,7 @@ output {
   min-height: 0;
 }
 .zc-preview-slot {
+  container: preview-slot / inline-size;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -467,6 +539,7 @@ output {
 .zc-function-panel {
   padding: 0;
   gap: 0;
+  overflow: hidden;
 }
 .zc-function-panel > :not(.zc-panel-head) {
   padding: 0 var(--space-4) var(--space-3);
@@ -478,9 +551,12 @@ output {
   height: 48px;
   padding: 0 var(--space-4);
   flex-shrink: 0;
+  border-bottom: 1px solid var(--line);
 }
 .zc-panel-head h2 {
   flex: 1;
+  min-width: 0;
+  white-space: nowrap;
   font-size: var(--title-size);
 }
 .zc-meta {
@@ -517,10 +593,6 @@ output {
 .zc-save-status .zc-dot {
   width: 6px;
   height: 6px;
-}
-
-.zc-function-panel {
-  overflow: auto;
 }
 
 .zc-app {

@@ -19,6 +19,7 @@ import {
   floor,
   mul,
   parseRational,
+  pixelRational,
   printRational,
   rational,
   sourceAt,
@@ -41,7 +42,7 @@ export function wavePeak(
   endX: number,
   scale: number | ReturnType<typeof rational>,
 ) {
-  const rate = typeof scale === "number" ? rational(BigInt(scale)) : scale;
+  const rate = typeof scale === "number" ? pixelRational(scale) : scale;
   const start = parseRational(clip.timeline_in.t, true);
   const end = parseRational(clip.timeline_out.t, true);
   const atPixel = (pixel: number) => {

@@ -4,7 +4,7 @@
 // Copyright 2025-2026 OpenCut. See useTimelineGestures.ts and THIRD_PARTY_NOTICES.md.
 // biome-ignore-all lint/suspicious/noArrayIndexKey: Film cells, waveform bars and ruler ticks are fixed geometric slots.
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { ClipInspector } from "./ClipInspector.js";
 import { ClipMenu, type ClipMenuAnchor } from "./ClipMenu.js";
@@ -17,6 +17,7 @@ import { loadMediaResource, type Thumbs, thumbnailStyle, useMediaCache } from ".
 import { layerStyle, PreviewLayer, visibleVideoLayers } from "./preview-layers.js";
 import { audioSpans, PreviewMix } from "./preview-mix.js";
 import { usePreviewStream } from "./preview-stream.js";
+import { previewRates, type ShuttleRate, shuttle } from "./preview-transport.js";
 import { useReverseAudio } from "./reverse-audio.js";
 import { SubtitleCanvas } from "./SubtitleCanvas.js";
 import { preventPointerSelection } from "./selection.js";
@@ -38,6 +39,7 @@ import {
   numberOf,
   parseRational,
   pixelAt,
+  pixelRational,
   pointerFrameTime,
   pointerTime,
   printRational,
@@ -70,7 +72,13 @@ import {
 } from "./timelineMove.js";
 import { slideGesture } from "./timelineSlide.js";
 import { cueTrimTarget, rollTarget, type TrimEdge, trimTarget } from "./timelineTrim.js";
-import { intervalIndex, useTimelineViewport, visibleIntervals } from "./timelineViewport.js";
+import {
+  fitTimelineScale,
+  followPlayheadTarget,
+  intervalIndex,
+  useTimelineViewport,
+  visibleIntervals,
+} from "./timelineViewport.js";
 import { timelineVisual } from "./timelineVisual.js";
 import { useClipGain } from "./useClipGain.js";
 import { DropCardPreview, DropGhost, useTimelineDrop } from "./useTimelineDrop.js";
@@ -180,7 +188,7 @@ const Film = memo(function Film({
   const count = Math.max(1, Math.ceil(width / 96));
   const source = (index: number) => {
     const at = printRational(
-      add(parseRational(clip.timeline_in.t, true), div(rational(BigInt(index * 96)), rational(BigInt(scale)))),
+      add(parseRational(clip.timeline_in.t, true), div(rational(BigInt(index * 96)), pixelRational(scale))),
       true,
     );
     return printRational(sourceAt(clip, at), true);
@@ -191,7 +199,9 @@ const Film = memo(function Film({
         const index = first + offset;
         const time = source(index);
         const other = count > 1 ? source(index + 1 < count ? index + 1 : index - 1) : undefined;
-        const gap = other ? sub(parseRational(other, true), parseRational(time, true)) : rational(96n, BigInt(scale));
+        const gap = other
+          ? sub(parseRational(other, true), parseRational(time, true))
+          : div(rational(96n), pixelRational(scale));
         const span = gap.numerator < 0n ? mul(gap, rational(-1n)) : gap;
         const fine = Boolean(thumbs && compare(span, parseRational(thumbs.interval, true)) < 0);
         return (
@@ -216,7 +226,7 @@ const Film = memo(function Film({
   );
 });
 
-type DragFeedback = { x: number; y: number; delta: string; details: string[]; cursor: string };
+type DragFeedback = { x: number; y: number; target: string; delta: string; details: string[]; cursor: string };
 
 function DragFeedbackPortal({
   visual,
@@ -228,12 +238,26 @@ function DragFeedbackPortal({
   copyMessage: string | undefined;
 }) {
   const feedback = useSyncExternalStore(visual.subscribe, visual.read);
+  const output = useRef<HTMLOutputElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Extra detail text can change the measured bounds.
+  useLayoutEffect(() => {
+    const element = output.current;
+    if (!element || !feedback) return;
+    const { width, height } = element.getBoundingClientRect();
+    const margin = 8;
+    element.style.left = `${Math.max(margin, Math.min(feedback.x, window.innerWidth - width - margin))}px`;
+    const y = feedback.y + height + margin > window.innerHeight ? feedback.y - height - 32 : feedback.y;
+    element.style.top = `${Math.max(margin, y)}px`;
+  }, [feedback, reason, copyMessage]);
   if (!feedback) return null;
   return createPortal(
     <>
       <style>{`body * { cursor: ${feedback.cursor} !important; }`}</style>
-      <output className="zc-drag-feedback" aria-label="拖动反馈" style={{ left: feedback.x, top: feedback.y }}>
-        <span>{feedback.delta}</span>
+      <output ref={output} className="zc-drag-feedback" aria-label="拖动反馈" aria-live="off">
+        <span className="zc-drag-timing">
+          <strong>{feedback.target}</strong>
+          <span>{feedback.delta}</span>
+        </span>
         {feedback.details.map((detail) => (
           <span key={detail}>{detail}</span>
         ))}
@@ -320,6 +344,32 @@ export function TimelinePreview({
 }) {
   const [subtitleDraft, setSubtitleDraft] = useState<Partial<import("./timeline.js").StyleView> | null>(null);
   const [scale, setScale] = useState(48);
+  const [fittedWidth, setFittedWidth] = useState<number | null>(null);
+  const setManualScale = useCallback((next: number) => {
+    setFittedWidth(null);
+    setScale(next);
+  }, []);
+  const [abRoll, setAbRoll] = useState(() => {
+    try {
+      return localStorage.getItem("zcut.timelineView") === "ab-roll";
+    } catch {
+      return false;
+    }
+  });
+  const changeTrackView = (ab: boolean) => {
+    setAbRoll(ab);
+    setBladeHover(null);
+    try {
+      localStorage.setItem("zcut.timelineView", ab ? "ab-roll" : "all");
+    } catch {
+      // The current view is still usable with browser storage disabled.
+    }
+  };
+  const [followPlayhead, setFollowPlayhead] = useState(false);
+  const followRef = useRef(followPlayhead);
+  followRef.current = followPlayhead;
+  const followScrollAt = useRef(-Infinity);
+  const [previewGuides, setPreviewGuides] = useState(false);
   const positionTap = useRef(false);
   const [movePreview, setMovePreview] = useState<{
     ids: string[];
@@ -416,7 +466,7 @@ export function TimelinePreview({
     update,
     dragging,
     scale,
-    setScale,
+    setScale: setManualScale,
     clipDrag: (event, element) => {
       if (!project || busy || readOnly) return;
       if (tool === "slip" || tool === "slide") {
@@ -479,10 +529,14 @@ export function TimelinePreview({
                         : [`右侧入点 ${timecode(item.timeline_in.t, project)}`]),
                     ];
                   });
-            feedback(event, target.by, [], editCursor(tool), [
-              ...new Set(details),
-              ...(target.reason ? [target.reason] : []),
-            ]);
+            feedback(
+              event,
+              tool === "slip" ? result.source_in.t : result.timeline_in.t,
+              target.by,
+              [],
+              editCursor(tool),
+              [...new Set(details), ...(target.reason ? [target.reason] : [])],
+            );
           },
           end: (event: React.PointerEvent<HTMLElement>, moved: boolean) => {
             reset();
@@ -520,21 +574,33 @@ export function TimelinePreview({
         return {
           move: (point) => {
             const target = calculate(point);
-            if (target)
-              setCuePreview((previous) =>
-                previous?.target.to === target.to && previous.target.line === target.line
-                  ? previous
-                  : { cue, edge, target },
-              );
+            if (!target) return;
+            setCuePreview((previous) =>
+              previous?.target.to === target.to && previous.target.line === target.line
+                ? previous
+                : { cue, edge, target },
+            );
+            const cut = parseRational(target.to, true);
+            feedback(
+              point,
+              target.to,
+              sub(cut, parseRational(edge === "in" ? cue.start : cue.end, true)),
+              [],
+              "ew-resize",
+            );
           },
           end: (point, moved) => {
             setCuePreview(null);
+            setDragFeedback(null);
             if (!moved) return;
             const target = calculate(point);
             if (target && target.to !== (edge === "in" ? cue.start : cue.end))
               void write("edit", "调整字幕时间", [target.op]);
           },
-          cancel: () => setCuePreview(null),
+          cancel: () => {
+            setCuePreview(null);
+            setDragFeedback(null);
+          },
         };
       }
       const track = project.tracks.find(
@@ -577,6 +643,7 @@ export function TimelinePreview({
             const to = parseRational(target.to, true);
             feedback(
               point,
+              target.to,
               sub(to, parseRational(edge === "in" ? anchor.timeline_in.t : anchor.timeline_out.t, true)),
               [
                 edge === "in"
@@ -642,7 +709,7 @@ export function TimelinePreview({
         const trackId = targetLane?.dataset.trackId ?? track.id;
         const pointer = div(
           rational(BigInt(Math.round(event.clientX - ((targetLane ?? lane)?.getBoundingClientRect().left ?? 0)))),
-          rational(BigInt(scale)),
+          pixelRational(scale),
         );
         const insertion = magnetic ? moveInsert(project, group, target, id, trackId, pointer) : null;
         const coverage = magnetic || event.altKey ? [] : moveCoverage(project, group, target.delta, id, trackId);
@@ -685,17 +752,24 @@ export function TimelinePreview({
             event.altKey,
           ]);
           const copy = event.altKey ? duplicate(preview) : null;
-          if (anchor)
+          if (anchor) {
+            const start = parseRational(anchor.timeline_in.t, true);
+            const copied = copy?.placements
+              ?.flatMap(({ items }) => items)
+              .find((item) => item.clip.id === anchor.id)?.target;
+            const finalStart = copied ? parseRational(copied.timeline_in.t, true) : add(start, preview.target.delta);
             feedback(
               event,
-              sub(parseRational(preview.target.to, true), group.earliest),
-              [sub(parseRational(anchor.timeline_out.t, true), parseRational(anchor.timeline_in.t, true))],
+              printRational(finalStart, true),
+              sub(finalStart, start),
+              [sub(parseRational(anchor.timeline_out.t, true), start)],
               preview.reason || copy?.error
                 ? "not-allowed"
                 : event.altKey || preview.mode === "insert"
                   ? "copy"
                   : "grabbing",
             );
+          }
           if (previewKey === key) return;
           previewKey = key;
           setCopyPreview(copy);
@@ -767,6 +841,7 @@ export function TimelinePreview({
   }
   function feedback(
     point: { clientX: number; clientY: number },
+    target: string,
     delta: ReturnType<typeof rational>,
     durations: ReturnType<typeof rational>[],
     cursor: string,
@@ -775,14 +850,19 @@ export function TimelinePreview({
     if (!project) return;
     const elapsed = { ...project, start_timecode: "00:00:00:00" };
     const negative = delta.numerator < 0n;
+    const absolute = negative ? mul(delta, rational(-1n)) : delta;
+    const suffix = `${frameAt(printRational(absolute, true), project.edit_rate)} 帧`;
     setDragFeedback({
       x: point.clientX + 16,
       y: point.clientY + 20,
       cursor,
-      delta: `${negative ? "−" : "+"}${timecode(printRational(negative ? mul(delta, rational(-1n)) : delta, true), elapsed)}`,
-      details: details ?? [
-        `时长 ${durations.map((duration) => timecode(printRational(duration, true), elapsed)).join(" / ")}`,
-      ],
+      target: timecode(target, project),
+      delta: `Δ ${negative ? "−" : "+"}${timecode(printRational(absolute, true), elapsed)} · ${suffix}`,
+      details:
+        details ??
+        (durations.length
+          ? [`时长 ${durations.map((duration) => timecode(printRational(duration, true), elapsed)).join(" / ")}`]
+          : []),
     });
   }
   function rollDrag(
@@ -813,6 +893,7 @@ export function TimelinePreview({
         const to = parseRational(target.to, true);
         feedback(
           event,
+          target.to,
           sub(to, parseRational(left.timeline_out.t, true)),
           [
             sub(to, parseRational(left.timeline_in.t, true)),
@@ -838,7 +919,7 @@ export function TimelinePreview({
       cancel: reset,
     };
   }
-  const [direction, setDirection] = useState(1n);
+  const [playbackRate, setPlaybackRate] = useState<ShuttleRate>(1);
   const [previewMuted, setPreviewMuted] = useState(false);
   const videos = useRef<(HTMLVideoElement | null)[]>([]);
   const activeVideo = useRef(0);
@@ -966,7 +1047,7 @@ export function TimelinePreview({
   );
   const latestGainPreview = useRef(activeGainPreview);
   latestGainPreview.current = activeGainPreview;
-  const mixPlaying = state.playing && direction === 1n && !previewMuted;
+  const mixPlaying = state.playing && playbackRate > 0 && !previewMuted;
   const mixOptions = useRef({ spans, playing: mixPlaying });
   mixOptions.current = { spans, playing: mixPlaying };
   useEffect(() => () => mix?.dispose(), [mix]);
@@ -977,7 +1058,7 @@ export function TimelinePreview({
   useEffect(() => {
     if (mixPlaying) mix?.resume();
     return () => mix?.stop();
-  }, [mix, mixPlaying, spans]);
+  }, [mix, mixPlaying, spans, playbackRate]);
   const speed = clip ? sourceSpeed(clip, previewAt) : 0;
   const source = clip ? sourceAt(clip, previewAt) : rational(0n);
   const src = config && clip ? mediaUrl(config, "media", clip.media_id) : undefined;
@@ -994,7 +1075,7 @@ export function TimelinePreview({
     path: viewerOnly || readOnly ? null : state.project,
     config,
     call,
-    enabled: state.playing && direction === 1n && !hideViewer && !viewerOnly && !readOnly && !dragging.current,
+    enabled: state.playing && playbackRate === 1 && !hideViewer && !viewerOnly && !readOnly && !dragging.current,
     at,
     playbackAt,
     prepare: pauseOriginal,
@@ -1003,7 +1084,7 @@ export function TimelinePreview({
     !viewerOnly || media?.kind === "image" ? undefined : src,
     clip?.id,
     numberOf(source),
-    speed * Number(direction),
+    speed * playbackRate,
     state.playing && viewerOnly && !previewMuted && !hideViewer,
     gain,
     setWriteError,
@@ -1018,14 +1099,16 @@ export function TimelinePreview({
     if (!project) return;
     const target = seekTarget(project, project.cues, state.playhead);
     if (!("at" in state.playhead)) update({ ...latest.current.state, playhead: { at: target } });
+    if (dragging.current || (state.playing && target === playbackAt.current)) return;
     const head = playhead.current;
-    const scroller = head?.closest(".zc-timeline");
-    if (head && scroller) {
+    const scroller = gestures.scroller.current;
+    if (head?.offsetLeft && scroller?.clientWidth) {
+      const label = scroller.querySelector(".zc-ruler-corner")?.getBoundingClientRect().width ?? 0;
       const x = head.offsetLeft;
-      if (x < scroller.scrollLeft) scroller.scrollLeft = x;
+      if (x < scroller.scrollLeft + label) scroller.scrollLeft = x - label;
       else if (x > scroller.scrollLeft + scroller.clientWidth) scroller.scrollLeft = x - scroller.clientWidth;
     }
-  }, [project, state.playhead, update]);
+  }, [project, state.playhead, state.playing, update, dragging, gestures.scroller]);
   useEffect(() => {
     if (hideViewer || !state.playing || !project) return;
     subtitleAt.current = seekTarget(project, project.cues, latest.current.state.playhead);
@@ -1034,6 +1117,9 @@ export function TimelinePreview({
     let start = parseRational(previous, true);
     const editRate = parseRational(project.edit_rate);
     const frameDuration = numberOf(div(rational(1n), editRate));
+    const speed = rational(BigInt(playbackRate * 2), 2n);
+    const scroller = gestures.scroller.current;
+    const corner = scroller?.querySelector(".zc-ruler-corner");
     let published = performance.now();
     let animation = 0;
     const tick = (now: number) => {
@@ -1048,7 +1134,7 @@ export function TimelinePreview({
       }
       if (dragging.current) discardPreroll();
       const elapsed = rational(BigInt(Math.max(0, Math.round((now - started) * 1000))), 1_000_000n);
-      let exact = add(start, mul(rational(direction), elapsed));
+      let exact = add(start, mul(speed, elapsed));
       let mixReady = true;
       const active =
         preroll.current?.outgoing ??
@@ -1060,11 +1146,11 @@ export function TimelinePreview({
         else if (element.currentTime > playback.time) playback.steady = true;
         playback.time = element.currentTime;
       }
-      const outgoingRate = active ? sourceSpeed(active, active.timeline_in.t) : 0;
+      const outgoingRate = active ? sourceSpeed(active, active.timeline_in.t) * playbackRate : 0;
       const native =
         active &&
         active.speed !== "map" &&
-        direction > 0n &&
+        playbackRate > 0 &&
         outgoingRate >= 0.0625 &&
         outgoingRate <= 16 &&
         project.media.find((item) => item.id === active.media_id)?.kind !== "image";
@@ -1085,7 +1171,7 @@ export function TimelinePreview({
         const stream = streamVideo.current;
         mixReady = !!stream && !stream.paused && !stream.seeking && !stream.ended && stream.readyState >= 3;
       } else if (streamActive.current) mixReady = false;
-      const frame = (direction < 0n ? ceil : floor)(mul(exact, editRate));
+      const frame = (playbackRate < 0 ? ceil : floor)(mul(exact, editRate));
       let next = frameTime(frame, project.edit_rate);
       if (native || streamed !== null || streamActive.current) {
         start = exact;
@@ -1097,14 +1183,14 @@ export function TimelinePreview({
         ? printRational(add(parseRational(range.start, true), parseRational(range.duration, true)), true)
         : project.duration.t;
       if (
-        compare(parseRational(next, true), parseRational(end, true)) >= 0 ||
-        (direction < 0n && frame <= (range ? frameAt(range.start, project.edit_rate) : 0n))
+        (playbackRate > 0 && compare(parseRational(next, true), parseRational(end, true)) >= 0) ||
+        (playbackRate < 0 && frame <= (range ? frameAt(range.start, project.edit_rate) : 0n))
       ) {
         next = current.state.loop
-          ? direction > 0n
+          ? playbackRate > 0
             ? (range?.start ?? "0s")
             : end
-          : direction > 0n
+          : playbackRate > 0
             ? end
             : (range?.start ?? "0s");
         if (!current.state.loop) {
@@ -1138,7 +1224,7 @@ export function TimelinePreview({
         const boundary = parseRational(active.timeline_out.t, true);
         const outgoingEnd = numberOf(sourceAt(active, active.timeline_out.t));
         const remaining = (outgoingEnd - element.currentTime) / outgoingRate;
-        const upcomingRate = upcoming ? sourceSpeed(upcoming, active.timeline_out.t) : 0;
+        const upcomingRate = upcoming ? sourceSpeed(upcoming, active.timeline_out.t) * playbackRate : 0;
         const unsupported =
           upcoming?.speed === "map" || upcomingRate < 0.0625 || upcomingRate > 16
             ? "unsupported-speed"
@@ -1182,7 +1268,7 @@ export function TimelinePreview({
                 lower.removeEventListener("waiting", waiting);
               },
             };
-            const rate = sourceSpeed(upcoming, active.timeline_out.t);
+            const rate = upcomingRate;
             const playing = () => {
               if (preroll.current === prepared) {
                 prepared.running = true;
@@ -1318,10 +1404,29 @@ export function TimelinePreview({
           parseRational(end, true),
           frameDuration,
           latestGainPreview.current,
+          speed,
         );
       } else mix?.stop();
       subtitleAt.current = next;
-      if (playhead.current) playhead.current.style.left = `calc(var(--track-label-w) + ${pixelAt(next, scale)}px)`;
+      const x = pixelAt(next, scale);
+      if (followRef.current && scroller && !dragging.current && now >= followScrollAt.current) {
+        const target = followPlayheadTarget(
+          x,
+          scroller.scrollLeft,
+          scroller.clientWidth - (corner?.getBoundingClientRect().width ?? 0),
+          scroller.scrollWidth - scroller.clientWidth,
+          playbackRate > 0,
+        );
+        if (target !== null) {
+          const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+          if (reducedMotion || !scroller.scrollTo) scroller.scrollLeft = target;
+          else {
+            scroller.scrollTo({ left: target, behavior: "smooth" });
+            followScrollAt.current = now + 300;
+          }
+        }
+      }
+      if (playhead.current) playhead.current.style.left = `calc(var(--track-label-w) + ${x}px)`;
       if (clock.current) clock.current.textContent = timecode(next, project);
       const from = frameAt(target, project.edit_rate),
         to = frameAt(next, project.edit_rate);
@@ -1343,10 +1448,11 @@ export function TimelinePreview({
   }, [
     state.playing,
     project,
-    direction,
+    playbackRate,
     update,
     hideViewer,
     scale,
+    gestures.scroller,
     top,
     boundaries,
     config,
@@ -1382,7 +1488,7 @@ export function TimelinePreview({
       const seconds = numberOf(source);
       if (
         lastClip.current !== clip.id ||
-        ((!state.playing || previewAt !== playbackAt.current || clip.speed === "map" || direction < 0n) &&
+        ((!state.playing || previewAt !== playbackAt.current || clip.speed === "map" || playbackRate < 0) &&
           Math.abs(element.currentTime - seconds) > 0.001)
       ) {
         element.currentTime = seconds;
@@ -1390,7 +1496,7 @@ export function TimelinePreview({
       }
       lastClip.current = clip.id;
       if (viewerOnly) applyGain(element, gain);
-      const rate = speed * Number(direction);
+      const rate = speed * playbackRate;
       const playable = rate >= 0.0625 && rate <= 16;
       if (playable) {
         if (element.playbackRate !== rate) element.playbackRate = rate;
@@ -1399,7 +1505,11 @@ export function TimelinePreview({
       if (state.playing && playable) {
         if (element.paused) {
           topPlayback.current = { time: element.currentTime, steady: false };
-          void element.play().catch(() => setWriteError("预览无法播放，请检查素材格式"));
+          void element.play().catch((cause: unknown) => {
+            if (cause instanceof DOMException && cause.name === "AbortError") return;
+            if (latest.current.state.playing && element.getAttribute("src") === src)
+              setWriteError("预览无法播放，请检查素材格式");
+          });
         }
       } else element.pause();
     };
@@ -1414,7 +1524,7 @@ export function TimelinePreview({
     source,
     speed,
     state.playing,
-    direction,
+    playbackRate,
     hideViewer,
     previewAt,
     src,
@@ -1480,17 +1590,17 @@ export function TimelinePreview({
     )
       update({ ...current, edit_point: { ...current.edit_point, at: to } });
   };
-  const planTimelineEdit = (action: string, gap?: NonNullable<UiState["gap"]>) => {
+  const planTimelineEdit = (action: string, gap?: NonNullable<UiState["gap"]>, cutAt?: string) => {
     if (!project) return;
     const target = ["split_at_playhead", "trim_start_to_playhead", "trim_end_to_playhead", "extend_edit"].includes(
       action,
     )
       ? previewAt
       : at;
-    return timelineEdit(action, project, gap ? { ...state, gap } : state, target, magnetic);
+    return timelineEdit(action, project, gap ? { ...state, gap } : state, cutAt ?? target, magnetic);
   };
-  const editAction = (action: string, gap?: NonNullable<UiState["gap"]>) => {
-    const edit = planTimelineEdit(action, gap);
+  const editAction = (action: string, gap?: NonNullable<UiState["gap"]>, cutAt?: string) => {
+    const edit = planTimelineEdit(action, gap, cutAt);
     if (edit && "reason" in edit) setWriteError(edit.reason);
     if (edit?.ops.length)
       void write("edit", edit.label, edit.ops).then((ok) => {
@@ -1568,7 +1678,8 @@ export function TimelinePreview({
         (marker) => marker.kind === "review" && compare(parseRational(marker.at.t, true), parseRational(at, true)) > 0,
       )
       .sort((a, b) => compare(parseRational(a.at.t, true), parseRational(b.at.t, true)))[0];
-  const commandAvailability = (action: EditorCommand) => {
+  const currentPlayhead = () => (state.playing ? (subtitleAt.current ?? at) : at);
+  const commandAvailability = (action: EditorCommand, cutAt?: string) => {
     if (!project) return "请先打开工程";
     if (state.export?.open) return "请先关闭导出面板";
     if (action === "command_palette") return "命令面板已打开";
@@ -1587,7 +1698,7 @@ export function TimelinePreview({
       if (writing.current) return "请等待当前编辑完成";
     }
     if (editReason) {
-      const edit = planTimelineEdit(action);
+      const edit = planTimelineEdit(action, undefined, cutAt);
       if (edit && "reason" in edit) return edit.reason ?? editReason;
       return edit?.ops.length ? null : editReason;
     }
@@ -1673,12 +1784,13 @@ export function TimelinePreview({
       });
       return true;
     }
-    if (action === "zoom_in" || action === "zoom_out" || action === "zoom_fit") {
+    if (action === "zoom_fit") {
+      fitTimeline();
+      return true;
+    }
+    if (action === "zoom_in" || action === "zoom_out") {
       if (!project) return;
-      const pixels = Math.max(12, (gestures.scroller.current?.clientWidth ?? 800) - 80);
-      const seconds = parseRational(project.duration.t, true);
-      const fit = seconds.numerator > 0n ? Number((BigInt(pixels) * seconds.denominator) / seconds.numerator) : 48;
-      gestures.zoom(action === "zoom_fit" ? fit : scale + (action === "zoom_out" ? -12 : 12));
+      gestures.zoom(scale + (action === "zoom_out" ? -12 : 12));
       return true;
     }
     if (!project || dragging.current) return;
@@ -1759,28 +1871,26 @@ export function TimelinePreview({
       markRange(action);
       return true;
     }
-    const transportState = viewerOnly || !hideViewer ? state : { ...state, preview: "timeline" as const };
-    if (action === "shuttle_stop") update({ ...transportState, playing: false });
-    if (["play_pause", "shuttle_back", "shuttle_fwd"].includes(action)) {
-      mix?.resume();
-      setDirection(
-        action === "shuttle_back"
-          ? direction < 0n
-            ? direction <= -8n
-              ? -16n
-              : direction * 2n
-            : -1n
-          : action === "shuttle_fwd"
-            ? direction > 0n && state.playing
-              ? direction >= 8n
-                ? 16n
-                : direction * 2n
-              : 1n
-            : 1n,
-      );
+    const fromSource = !viewerOnly && hideViewer && state.preview === "media";
+    const transportState = fromSource ? { ...state, preview: "timeline" as const } : state;
+    if (action === "play_pause" || action === "shuttle_back" || action === "shuttle_stop" || action === "shuttle_fwd") {
+      if (event?.repeat && action !== "play_pause") return true;
+      const next =
+        action === "play_pause"
+          ? {
+              playing: transportState !== state || !state.playing,
+              rate: playbackRate < 0 ? (1 as const) : playbackRate,
+            }
+          : shuttle(action, state.playing && !fromSource, playbackRate);
+      if (next.playing) mix?.resume();
+      if (next.rate !== playbackRate) {
+        playbackAt.current = null;
+        setPlaybackRate(next.rate);
+      }
       update({
         ...transportState,
-        playing: action === "play_pause" ? !state.playing || transportState !== state : true,
+        playing: next.playing,
+        playhead: fromSource ? state.playhead : { at: currentPlayhead() },
       });
     }
     if (action === "step_back" || action === "step_fwd")
@@ -1789,13 +1899,16 @@ export function TimelinePreview({
         playing: false,
         playhead: {
           at: seekTarget(project, project.cues, {
-            at: frameTime(frameAt(at, project.edit_rate) + (action === "step_back" ? -1n : 1n), project.edit_rate),
+            at: frameTime(
+              frameAt(currentPlayhead(), project.edit_rate) + (action === "step_back" ? -1n : 1n),
+              project.edit_rate,
+            ),
           }),
         },
       });
     return true;
   };
-  useEditorShortcut(viewerOnly ? "source" : "timeline", handleShortcut, false, commandAvailability);
+  useEditorShortcut(viewerOnly ? "source" : "timeline", handleShortcut, false, (action) => commandAvailability(action));
   useEffect(() => {
     const modifiers = (event: KeyboardEvent) => {
       if (event.key === "Shift" || event.key === "Alt")
@@ -1844,22 +1957,29 @@ export function TimelinePreview({
       ? { ...target, to: project.duration.t }
       : target;
   }
+  const hideAudioTracks = abRoll && project?.tracks.some((track) => track.kind === "video" && track.clips.length > 0);
+  const displayedTracks = (project?.tracks ?? []).flatMap((track, index) =>
+    hideAudioTracks && track.kind === "audio" ? [] : [{ track, index }],
+  );
   const bladeTarget = tool === "blade" && bladeHover && !dragging.current ? timelinePoint(bladeHover.x) : null;
   const bladeClip = bladeHover
     ? project?.tracks.flatMap((track) => track.clips).find((clip) => clip.id === bladeHover.id)
     : undefined;
   const bladeTracks =
     (bladeHover &&
-      project?.tracks.filter(
-        (track) =>
-          track.kind !== "subtitle" &&
-          (bladeHover?.shift ||
-            track.clips.some(
-              (clip) =>
-                clip.id === bladeClip?.id ||
-                (!bladeHover?.alt && bladeClip?.occurrence_id && clip.occurrence_id === bladeClip.occurrence_id),
-            )),
-      )) ||
+      displayedTracks
+        .map(({ track }) => track)
+        .filter(
+          (track) =>
+            track.kind !== "subtitle" &&
+            !track.locked &&
+            (bladeHover?.shift ||
+              track.clips.some(
+                (clip) =>
+                  clip.id === bladeClip?.id ||
+                  (!bladeHover?.alt && bladeClip?.occurrence_id && clip.occurrence_id === bladeClip.occurrence_id),
+              )),
+        )) ||
     [];
   const dropPoint = (x: number, element: HTMLElement) => {
     if (!project) return;
@@ -1883,10 +2003,20 @@ export function TimelinePreview({
       update({ ...latest.current.state, preview: "timeline", playing: false, playhead: { at: target } });
     }
   };
+  function fitTimeline() {
+    const scroller = gestures.scroller.current;
+    if (!scroller || !project) return;
+    const label = scroller.querySelector(".zc-ruler-corner")?.getBoundingClientRect().width ?? 0;
+    const fit = fitTimelineScale(scroller.clientWidth, label, project.duration.t);
+    if (fit === null) return;
+    scroller.scrollLeft = 0;
+    setFittedWidth(scroller.clientWidth - label);
+    setScale(fit);
+  }
   const width = project
     ? Math.max(
-        800,
-        pixelAt(project.duration.t, scale) + 100,
+        fittedWidth ?? 800,
+        fittedWidth ?? pixelAt(project.duration.t, scale) + 100,
         ...Array.from(aiChanges?.removals.values() ?? [], ({ at }) => pixelAt(at, scale) + 100),
         ...(copyPreview && "targets" in copyPreview
           ? copyPreview.targets.map((item) => pixelAt(item.timeline_out.t, scale) + 100)
@@ -1936,15 +2066,26 @@ export function TimelinePreview({
     const heightKey = trackHeightKey(track.id);
     const target = kind !== "subtitle" && state.editTargets?.[kind] === track.id;
     const solo = state.soloAudioTrackIds?.includes(track.id) ?? false;
+    const ordinal = project?.tracks.slice(0, index + 1).filter((row) => row.kind === kind).length ?? 1;
+    const badge = `${kind === "video" ? "V" : kind === "audio" ? "A" : "CC"}${ordinal}`;
     return kind === "subtitle" ? (
-      <span className="zc-track-name zc-track-head" role="img" title={track.name} aria-label={track.name}>
-        <Icon name="subtitles" />
+      <span
+        className="zc-track-name zc-track-head zc-track-subtitle-head"
+        role="img"
+        aria-label={track.name}
+        title={track.name}
+      >
+        <span className="zc-track-badge" aria-hidden="true">
+          {badge}
+        </span>
+        <span>{track.name}</span>
       </span>
     ) : (
       <TrackHead
         key={heightKey}
         track={track}
         index={index}
+        badge={badge}
         blocked={readOnly || busy}
         carrier={project?.subtitleTracks?.some((item) => item.carrier_tracks?.includes(track.id)) ?? false}
         target={target}
@@ -2260,7 +2401,7 @@ export function TimelinePreview({
                   at={previewAt}
                   playback={subtitleAt}
                   playing={state.playing && !streamPreparing}
-                  direction={direction}
+                  playbackRate={playbackRate}
                 />
               ))}
           <video
@@ -2295,6 +2436,15 @@ export function TimelinePreview({
           >
             近似
           </span>
+        )}
+        {previewGuides && (
+          <div
+            className="zc-preview-guides"
+            style={{ "--preview-aspect": previewAspect } as React.CSSProperties}
+            aria-hidden="true"
+          >
+            <div className="zc-preview-thirds" />
+          </div>
         )}
         <SubtitleCanvas
           cues={captions}
@@ -2348,36 +2498,85 @@ export function TimelinePreview({
         />
       </div>
       <div className="zc-player">
-        {!viewerOnly && (
-          <IconButton icon="inOut" label={markInLabel} onClick={() => markRange("mark_in")} disabled={!project} />
-        )}
-        <output ref={clock} aria-label="播放时码">
-          {project ? timecode(previewAt, project) : "00:00:00:00"}
-        </output>
-        <span className="zc-meta">/ {project ? timecode(project.duration.t, project) : "00:00:00:00"}</span>
-        <span className="zc-grow" />
-        <IconButton icon="back" label="上一个剪点" onClick={() => jumpCut(-1)} disabled={!project} />
-        <button
-          type="button"
-          className="zc-icon-btn zc-play-button"
-          aria-label={state.playing ? "暂停" : "播放"}
-          onClick={() => {
-            mix?.resume();
-            update({ ...state, playing: !state.playing });
-          }}
-        >
-          <Icon name={state.playing ? "pause" : "play"} />
-        </button>
-        <IconButton icon="fwd" label="下一个剪点" onClick={() => jumpCut(1)} disabled={!project} />
-        <span className="zc-grow" />
-        <IconButton icon="volume" label="音量" onClick={() => setPreviewMuted((muted) => !muted)} />
-        <IconButton
-          icon="fit"
-          label="全屏"
-          onClick={(event) => {
-            void event.currentTarget.closest(".zc-viewer")?.requestFullscreen?.();
-          }}
-        />
+        <div className="zc-player-time">
+          {!viewerOnly && (
+            <IconButton icon="inOut" label={markInLabel} onClick={() => markRange("mark_in")} disabled={!project} />
+          )}
+          <output ref={clock} aria-label="播放时码">
+            {project ? timecode(previewAt, project) : "00:00:00:00"}
+          </output>
+          <span className="zc-meta zc-player-duration">
+            / {project ? timecode(project.duration.t, project) : "00:00:00:00"}
+          </span>
+        </div>
+        <div className="zc-player-transport">
+          <IconButton icon="back" label="上一个剪点" onClick={() => jumpCut(-1)} disabled={!project} />
+          <IconButton
+            icon="stepBack"
+            label="上一帧"
+            title={`上一帧 ${keymap.step_back ?? ""}`.trim()}
+            onClick={() => handleShortcut("", null, viewerOnly ? "media" : "timeline", "step_back")}
+            disabled={!project}
+          />
+          <button
+            type="button"
+            className="zc-icon-btn zc-play-button"
+            aria-label={state.playing ? "暂停" : "播放"}
+            disabled={!project}
+            onClick={() => handleShortcut("", null, viewerOnly ? "media" : "timeline", "play_pause")}
+          >
+            <Icon name={state.playing ? "pause" : "play"} />
+          </button>
+          <IconButton
+            icon="stepForward"
+            label="下一帧"
+            title={`下一帧 ${keymap.step_fwd ?? ""}`.trim()}
+            onClick={() => handleShortcut("", null, viewerOnly ? "media" : "timeline", "step_fwd")}
+            disabled={!project}
+          />
+          <IconButton icon="fwd" label="下一个剪点" onClick={() => jumpCut(1)} disabled={!project} />
+        </div>
+        <div className="zc-player-options">
+          <select
+            className="zc-preview-rate"
+            aria-label="播放倍速"
+            value={playbackRate}
+            disabled={!project}
+            onChange={(event) => {
+              const rate = previewRates.find((value) => String(value) === event.currentTarget.value);
+              if (rate === undefined || rate === playbackRate) return;
+              playbackAt.current = null;
+              setPlaybackRate(rate);
+              if (state.playing) update({ ...state, playhead: { at: currentPlayhead() } });
+            }}
+          >
+            {playbackRate < 0 && <option value={playbackRate}>{`⟲ ${-playbackRate}×`}</option>}
+            {previewRates.map((rate) => (
+              <option key={rate} value={rate}>
+                {rate}×
+              </option>
+            ))}
+          </select>
+          <IconButton
+            icon="guides"
+            label="安全框和三分线"
+            pressed={previewGuides}
+            onClick={() => setPreviewGuides((visible) => !visible)}
+          />
+          <IconButton
+            icon="volume"
+            label="音量"
+            pressed={previewMuted}
+            onClick={() => setPreviewMuted((muted) => !muted)}
+          />
+          <IconButton
+            icon="fit"
+            label="全屏"
+            onClick={(event) => {
+              void event.currentTarget.closest(".zc-viewer")?.requestFullscreen?.();
+            }}
+          />
+        </div>
       </div>
       {viewerOnly && project && (
         <div className="zc-source-scrub">
@@ -2507,6 +2706,14 @@ export function TimelinePreview({
       {!viewerOnly && !hideTimeline && (
         <section className="zc-timeline-card zc-panel" aria-label="时间线卡片" data-editor-region="timeline">
           <section aria-label="工具栏" className="zc-toolbar">
+            <fieldset className="zc-seg zc-track-view" aria-label="轨道视图">
+              <button type="button" aria-pressed={!abRoll} onClick={() => changeTrackView(false)}>
+                全轨
+              </button>
+              <button type="button" aria-pressed={abRoll} onClick={() => changeTrackView(true)}>
+                A/B Roll
+              </button>
+            </fieldset>
             <IconButton
               icon="select"
               label={`选择 ${keymap.tool_select ?? ""}`}
@@ -2527,6 +2734,43 @@ export function TimelinePreview({
                 setBladeHover(null);
                 setTool("blade");
               }}
+            />
+            <IconButton
+              icon="splitAtHead"
+              label="在播放头处分割"
+              title={`在播放头处分割 ${keymap.split_at_playhead ?? ""}`.trim()}
+              disabled={!!commandAvailability("split_at_playhead", at)}
+              onClick={() => {
+                const cut = currentPlayhead();
+                if (!commandAvailability("split_at_playhead", cut)) editAction("split_at_playhead", undefined, cut);
+              }}
+            />
+            <IconButton
+              icon="rippleDelete"
+              label="波纹删除"
+              title={`波纹删除 ${keymap.ripple_delete ?? ""}`.trim()}
+              disabled={!!commandAvailability("ripple_delete")}
+              onClick={() => {
+                if (!commandAvailability("ripple_delete")) editAction("ripple_delete");
+              }}
+            />
+            <IconButton
+              icon="follow"
+              label="跟随播放头"
+              pressed={followPlayhead}
+              onClick={() => {
+                followScrollAt.current = -Infinity;
+                const scroller = gestures.scroller.current;
+                if (followPlayhead && scroller) scroller.scrollTo?.({ left: scroller.scrollLeft, behavior: "instant" });
+                setFollowPlayhead((follow) => !follow);
+              }}
+            />
+            <IconButton
+              icon="fit"
+              label="缩放适合全片"
+              title={`缩放适合全片 ${keymap.zoom_fit ?? ""}`.trim()}
+              disabled={!project || project.duration.t === "0s"}
+              onClick={fitTimeline}
             />
             <IconButton
               icon="marker"
@@ -2623,9 +2867,9 @@ export function TimelinePreview({
             <input
               aria-label="时间线缩放"
               type="range"
-              min={12}
-              max={192}
-              step={1}
+              min={Math.min(12, scale)}
+              max={Math.max(192, scale)}
+              step="any"
               value={scale}
               onChange={(event) => gestures.zoom(Number(event.target.value))}
             />
@@ -2639,6 +2883,11 @@ export function TimelinePreview({
             tabIndex={-1}
             {...gestures.handlers}
             {...drop.handlers}
+            onScroll={(event) => {
+              gestures.handlers.onScroll();
+              const scroller = event.currentTarget;
+              scroller.style.setProperty("--timeline-scroll-left", `${scroller.scrollLeft}px`);
+            }}
             onPointerDown={(event) => {
               if ((event.target as Element).closest(".zc-track-controls,.zc-track-menu")) return;
               if (tool !== "blade" || (event.target as Element).closest(".zc-clip-video,.zc-clip-audio"))
@@ -2725,23 +2974,8 @@ export function TimelinePreview({
             />
             {project && (
               <div className="zc-timeline-content" style={{ width: `calc(var(--track-label-w) + ${width}px)` }}>
-                <DropGhost visual={drop.preview} project={project} scale={scale} />
-                {movePreview?.target.insert && (
-                  <div
-                    role="img"
-                    className="zc-insert-line"
-                    aria-label="插入位置"
-                    style={{ left: `calc(var(--track-label-w) + ${pixelAt(movePreview.target.to, scale)}px)` }}
-                  />
-                )}
-                {snap && snapPreview?.line != null && (
-                  <div
-                    className="zc-snap-line"
-                    style={{ left: `calc(var(--track-label-w) + ${pixelAt(snapPreview.line, scale)}px)` }}
-                  />
-                )}
                 <div className="zc-ruler-row">
-                  <span className="zc-track-name" />
+                  <span className="zc-track-name zc-ruler-corner" aria-hidden="true" />
                   <div
                     className="zc-ruler"
                     style={{ width }}
@@ -2980,7 +3214,7 @@ export function TimelinePreview({
                     })}
                   </div>
                 </div>
-                {project.tracks.map((track, index) => (
+                {displayedTracks.map(({ track, index }) => (
                   <div
                     key={track.id}
                     className={`zc-track zc-track-${track.kind}`}
@@ -2991,7 +3225,7 @@ export function TimelinePreview({
                     <div
                       role="group"
                       aria-label={`${track.name} 放置区域`}
-                      className={`zc-track-lane${track.locked ? " is-track-locked" : ""}`}
+                      className={`zc-track-lane${track.locked ? " is-track-locked" : ""}${!track.enabled ? " is-track-disabled" : ""}`}
                       data-track-id={track.id}
                       style={{ width, cursor: track.locked ? "not-allowed" : undefined }}
                     >
@@ -3415,6 +3649,7 @@ export function TimelinePreview({
                               >
                                 {!readOnly &&
                                   !busy &&
+                                  !track.locked &&
                                   tool === "select" &&
                                   (["in", "out"] as const).map(
                                     (edge) =>
@@ -3435,30 +3670,47 @@ export function TimelinePreview({
                     </div>
                   </div>
                 ))}
-                {skimTarget && tool !== "blade" && (
+                <div className="zc-timeline-overlay">
+                  <DropGhost visual={drop.preview} project={project} scale={scale} />
+                  {movePreview?.target.insert && (
+                    <div
+                      role="img"
+                      className="zc-insert-line"
+                      aria-label="插入位置"
+                      style={{ left: `calc(var(--track-label-w) + ${pixelAt(movePreview.target.to, scale)}px)` }}
+                    />
+                  )}
+                  {snap && snapPreview?.line != null && (
+                    <div
+                      className="zc-snap-line"
+                      style={{ left: `calc(var(--track-label-w) + ${pixelAt(snapPreview.line, scale)}px)` }}
+                    />
+                  )}
+                  {skimTarget && tool !== "blade" && (
+                    <div
+                      aria-hidden="true"
+                      className="zc-skimmer"
+                      style={{ left: `calc(var(--track-label-w) + ${pixelAt(skimTarget.to, scale)}px)` }}
+                    />
+                  )}
                   <div
-                    aria-hidden="true"
-                    className="zc-skimmer"
-                    style={{ left: `calc(var(--track-label-w) + ${pixelAt(skimTarget.to, scale)}px)` }}
-                  />
-                )}
-                <div
-                  ref={playhead}
-                  className="zc-playhead"
-                  style={{ left: `calc(var(--track-label-w) + ${pixelAt(at, scale)}px)` }}
-                >
-                  <button
-                    type="button"
-                    aria-label="播放头"
-                    onPointerDown={(event) => {
-                      const ruler = event.currentTarget
-                        .closest(".zc-timeline-content")
-                        ?.querySelector<HTMLElement>(".zc-ruler");
-                      if (ruler) gestures.start(event, { move: (event) => point(event.clientX, ruler) });
-                    }}
+                    ref={playhead}
+                    className="zc-playhead"
+                    style={{ left: `calc(var(--track-label-w) + ${pixelAt(at, scale)}px)` }}
                   >
-                    ▼
-                  </button>
+                    <button
+                      type="button"
+                      aria-label="播放头"
+                      onPointerDown={(event) => {
+                        const ruler = event.currentTarget
+                          .closest(".zc-timeline-content")
+                          ?.querySelector<HTMLElement>(".zc-ruler");
+                        if (ruler) gestures.start(event, { move: (event) => point(event.clientX, ruler) });
+                      }}
+                    >
+                      ▼
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

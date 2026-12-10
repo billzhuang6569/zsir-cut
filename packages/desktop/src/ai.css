@@ -344,6 +344,7 @@
   min-height: 0;
   min-width: 0;
   overflow: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -557,6 +558,15 @@
 .zc-ai-head .zc-agent-selector {
   flex-shrink: 1;
 }
+.zc-ai-head .zc-agent-selector select {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.zc-chat-messages pre {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .zc-ai-head > .zc-ibtn {
   width: var(--icon-btn-compact);
 }
@@ -624,6 +634,7 @@
 }
 .zc-ghost kbd,
 .zc-permission kbd {
+  color: var(--text-3);
   font: inherit;
   background: var(--raised-2);
   border-radius: var(--radius-sm);

@@ -220,3 +220,21 @@ it("limits each asset to six slots even with rapid seeks and unacknowledged abor
   expect(retainedBytes).toBeLessThan(50_000_000);
   mix.dispose();
 });
+
+it("keeps audio chunk boundaries on the sped-up preview clock at 2×", async () => {
+  const { nodes, context } = mockAudio();
+  const mix = new PreviewMix((id, index) => `${id}/${index}`);
+  const spans = longDialogue();
+  const at = seconds("94/25s");
+  mix.warm(spans, at);
+  await settle();
+  mix.sample(spans, at, seconds("1800s"), 1 / 30, undefined, rational(2n));
+  expect(nodes[0]?.playbackRate.value).toBe(2);
+  expect(nodes[0]?.start).toHaveBeenCalledWith(1, 3.76);
+  expect(nodes[0]?.stop).toHaveBeenCalledWith(1.12);
+  expect(nodes[1]?.start).toHaveBeenCalledWith(1.12, 0);
+  context().currentTime = 1.37;
+  mix.sample(spans, seconds("9/2s"), seconds("1800s"), 1 / 30, undefined, rational(2n));
+  expect(nodes).toHaveLength(2);
+  mix.dispose();
+});

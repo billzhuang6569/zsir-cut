@@ -5,6 +5,7 @@ import { add, compare, div, floor, mul, numberOf, parseRational, rational, sub, 
 
 const seconds = (value: string) => parseRational(value, true);
 const ahead = rational(1n, 8n);
+const normalSpeed = rational(1n);
 
 export function audioSpans(tracks: TrackView[], solo?: ReadonlySet<string>) {
   return tracks.flatMap((track) => {
@@ -145,16 +146,28 @@ export class PreviewMix {
     this.lastAt = undefined;
   }
 
-  sample(spans: Span[], at: Rational, limit: Rational, frame: number, preview?: GainPreview | null) {
+  sample(
+    spans: Span[],
+    at: Rational,
+    limit: Rational,
+    frame: number,
+    preview?: GainPreview | null,
+    speed = normalSpeed,
+  ) {
     const context = this.context;
     if (!context || context.state !== "running") return;
     const now = context.currentTime;
+    const outputRate = numberOf(speed);
     const { contextTime, performanceTime } = context.getOutputTimestamp?.() ?? {};
     const heard =
       contextTime !== undefined && performanceTime !== undefined && performanceTime > 0
         ? Math.min(now, contextTime + (performance.now() - performanceTime) / 1000)
         : now;
-    if (!this.anchor || Math.abs(heard - this.anchor.audio - numberOf(sub(at, this.anchor.timeline))) >= frame / 2) {
+    if (
+      !this.anchor ||
+      Math.abs(heard - this.anchor.audio - numberOf(sub(at, this.anchor.timeline)) / outputRate) >=
+        frame / (2 * outputRate)
+    ) {
       const stalled = this.lastAt && compare(at, this.lastAt) === 0;
       this.stop();
       this.lastAt = at;
@@ -163,7 +176,7 @@ export class PreviewMix {
     }
     this.lastAt = at;
     const anchor = this.anchor;
-    const audioTime = (time: Rational) => anchor.audio + numberOf(sub(time, anchor.timeline));
+    const audioTime = (time: Rational) => anchor.audio + numberOf(sub(time, anchor.timeline)) / outputRate;
     for (const [key, { node, end }] of this.active) {
       if (now >= audioTime(end)) this.active.delete(key);
       else if (compare(end, limit) > 0) {
@@ -171,7 +184,13 @@ export class PreviewMix {
         this.active.delete(key);
       }
     }
-    for (const { span, index, start, end: chunkEnd, offset, gain } of chunkWindow(spans, at, add(at, ahead), preview)) {
+    const horizon = mul(ahead, speed);
+    for (const { span, index, start, end: chunkEnd, offset, gain } of chunkWindow(
+      spans,
+      at,
+      add(at, horizon),
+      preview,
+    )) {
       const media = chunkKey(span.clip.media_id, index);
       const key = `${span.clip.id}/${span.start.numerator}/${span.start.denominator}/${index}`;
       const playing = this.active.get(key);
@@ -181,7 +200,7 @@ export class PreviewMix {
       }
       const chunk = this.assets.get(media);
       if (!chunk?.buffer || chunk.abort.signal.aborted) continue;
-      const rate = numberOf(span.rate);
+      const rate = numberOf(mul(span.rate, speed));
       if (rate < 0) chunk.reversed ??= reverseBuffer(context, chunk.buffer);
       const buffer = rate < 0 && chunk.reversed ? chunk.reversed : chunk.buffer;
       const when = audioTime(start);

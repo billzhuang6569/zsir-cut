@@ -7,6 +7,7 @@ import type { TrackView } from "./timeline.js";
 export function TrackHead({
   track,
   index,
+  badge,
   blocked,
   carrier,
   target,
@@ -18,6 +19,7 @@ export function TrackHead({
 }: {
   track: TrackView;
   index: number;
+  badge: string;
   blocked: boolean;
   carrier: boolean;
   target: boolean;
@@ -79,6 +81,9 @@ export function TrackHead({
     // biome-ignore lint/a11y/useSemanticElements: The track header is a group of editing controls.
     <div
       className="zc-track-name zc-track-head zc-track-controls"
+      data-locked={track.locked || undefined}
+      data-disabled={!track.enabled || undefined}
+      data-target={target || undefined}
       role="group"
       aria-label={track.name}
       onContextMenu={(event) => {
@@ -87,48 +92,54 @@ export function TrackHead({
         setMenu({ x: event.clientX, y: event.clientY });
       }}
     >
-      {name === null ? (
-        <button
-          ref={nameButton}
-          type="button"
-          className="zc-track-title"
-          title={track.name}
-          aria-label={track.name}
-          onDoubleClick={beginRename}
-          onKeyDown={(event) => {
-            if (blocked) return;
-            if (event.key === "F2" || event.key === "Enter") {
+      <div className="zc-track-label">
+        <span className="zc-track-badge" aria-hidden="true">
+          {badge}
+        </span>
+        {name === null ? (
+          <button
+            ref={nameButton}
+            type="button"
+            className="zc-track-title"
+            title={track.name}
+            aria-label={track.name}
+            onDoubleClick={beginRename}
+            onKeyDown={(event) => {
+              if (blocked) return;
+              if (event.key === "F2" || event.key === "Enter") {
+                event.preventDefault();
+                beginRename();
+              } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                event.preventDefault();
+                const { left, bottom } = event.currentTarget.getBoundingClientRect();
+                setMenu({ x: left, y: bottom });
+              }
+            }}
+          >
+            {track.name}
+          </button>
+        ) : (
+          <input
+            ref={focusName}
+            aria-label="轨道名"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            onBlur={() => setName(null)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
               event.preventDefault();
-              beginRename();
-            } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-              event.preventDefault();
-              const { left, bottom } = event.currentTarget.getBoundingClientRect();
-              setMenu({ x: left, y: bottom });
-            }
-          }}
-        >
-          {track.name}
-        </button>
-      ) : (
-        <input
-          ref={focusName}
-          aria-label="轨道名"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          onBlur={() => setName(null)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
-            event.preventDefault();
-            const next = name.trim();
-            setName(null);
-            if (event.key === "Enter" && !blocked && next && next !== track.name)
-              edit("重命名轨道", [{ op: "rename_track", track_id: track.id, name: next }]);
-          }}
-        />
-      )}
+              const next = name.trim();
+              setName(null);
+              if (event.key === "Enter" && !blocked && next && next !== track.name)
+                edit("重命名轨道", [{ op: "rename_track", track_id: track.id, name: next }]);
+            }}
+          />
+        )}
+      </div>
       <div className="zc-track-buttons">
         <IconButton
           icon="lock"
+          className="zc-ibtn zc-icon-btn zc-track-lock"
           label={lock}
           pressed={!!track.locked}
           disabled={blocked}
@@ -136,6 +147,7 @@ export function TrackHead({
         />
         <IconButton
           icon={track.kind === "video" ? "eye" : "volume"}
+          className="zc-ibtn zc-icon-btn zc-track-enable"
           label={enable}
           pressed={track.enabled}
           disabled={blocked}
@@ -144,7 +156,7 @@ export function TrackHead({
         {track.kind === "audio" && (
           <button
             type="button"
-            className="zc-ibtn zc-icon-btn"
+            className="zc-ibtn zc-icon-btn zc-track-solo"
             title={solo ? "取消独奏" : "独奏"}
             aria-label={solo ? "取消独奏" : "独奏"}
             aria-pressed={solo}
@@ -156,6 +168,7 @@ export function TrackHead({
         )}
         <IconButton
           icon="target"
+          className="zc-ibtn zc-icon-btn zc-track-target"
           label={target ? "取消目标轨" : "设为目标轨"}
           pressed={target}
           disabled={blocked}

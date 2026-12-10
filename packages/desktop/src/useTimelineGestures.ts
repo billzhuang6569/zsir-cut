@@ -237,7 +237,10 @@ export function useTimelineGestures({
       const { project, state, scale } = latest.current;
       const next = Math.max(12, Math.min(192, Math.round(value)));
       const element = scroller.current;
-      if (next === scale) return;
+      if (next === scale) {
+        setScale(next);
+        return;
+      }
       if (project && element) {
         const ruler = element.querySelector<HTMLElement>(".zc-ruler");
         const left = element.getBoundingClientRect().left;

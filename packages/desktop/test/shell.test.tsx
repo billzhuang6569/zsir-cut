@@ -62,7 +62,13 @@ describe("desktop shell", () => {
       const selected = rules.find((rule) => rule.selectorText === ".zc-clip.is-selected");
       const lane = rules.find((rule) => rule.selectorText === ".zc-track-lane .zc-clip");
       expect(subtitle?.style.background).toBe("var(--track-subtitle)");
-      expect(selected?.style.getPropertyValue("box-shadow")).toBe("0 0 0 2px var(--text)");
+      expect(selected?.style.getPropertyValue("border-color")).toBe("var(--accent)");
+      expect(selected?.style.getPropertyValue("box-shadow")).toContain("inset 0 0 0 1px var(--text)");
+      for (const kind of ["video", "audio", "subtitle"]) {
+        const rule = rules.find((candidate) => candidate.selectorText === `.zc-clip-${kind}`);
+        expect(rule?.style.border).toBe(`1px solid var(--track-${kind}-line)`);
+      }
+      expect(lane?.style.getPropertyValue("border")).toBe("");
       expect(lane?.style.getPropertyValue("background")).toBe("");
       expect(lane?.style.getPropertyValue("box-shadow")).toBe("");
       expect(rules.some((rule) => rule.selectorText === ".zc-clip-subtitle.is-selected")).toBe(false);
@@ -405,7 +411,7 @@ it("opens the project through inspect and receives UI commands", async () => {
     expect(saved?.nextElementSibling?.className).toBe("zc-revision-controls");
     expect(historyButton?.parentElement?.nextElementSibling?.querySelector("svg")).not.toBeNull();
     expect([...container.querySelectorAll(".zc-player button")].map((node) => node.getAttribute("aria-label"))).toEqual(
-      ["设入点 I", "上一个剪点", "播放", "下一个剪点", "音量", "全屏"],
+      ["设入点 I", "上一个剪点", "上一帧", "播放", "下一帧", "下一个剪点", "安全框和三分线", "音量", "全屏"],
     );
     await act(() => container.querySelector<HTMLButtonElement>('[aria-label="下一个剪点"]')?.click());
     expect(container.querySelector('[aria-label="播放时码"]')?.textContent).not.toBe(timecodeAtStart);

@@ -646,7 +646,7 @@ it("includes scroll displacement, freezes the gesture revision, and cancels on t
     "edit",
     expect.objectContaining({
       base_revision: "revision",
-      ops: [{ op: "move", mode: "place", clip_ids: ["c1"], to: "3s" }],
+      ops: [{ op: "move", mode: "place", clip_ids: ["c1"], to: "4s" }],
     }),
   );
   expect(clip.style.left).toBe("96px");
@@ -1258,7 +1258,7 @@ it.each(["left", "right", "seam"])("rolls from the %s in roll mode and previews 
   expect(clip.style.width).toBe("144px");
   expect(get('[data-selection-id="c2"]').style.left).toBe("240px");
   expect(get('[data-selection-id="c2"]').style.width).toBe("144px");
-  expect(feedbackOutput()?.textContent).toBe("+00:00:01:00时长 00:00:03:00 / 00:00:03:00");
+  expect(feedbackOutput()?.textContent).toBe("00:00:05:00Δ +00:00:01:00 · 25 帧时长 00:00:03:00 / 00:00:03:00");
   expect(call).not.toHaveBeenCalled();
   await pointer(clip, "pointerup", 320, 85);
   expect(call).toHaveBeenCalledExactlyOnceWith(
@@ -1377,12 +1377,12 @@ it.each(["fcp", "premiere"] as const)("updates %s move mode and preview on Cmd k
 });
 
 it.each([
-  [23, "+00:00:00:12", "00:00:02:12"],
-  [54, "+00:00:01:03", "00:00:03:03"],
-  [-54, "−00:00:01:03", "00:00:00:22"],
+  [23, "01:00:04:12", "+00:00:00:12", 12, "00:00:02:12"],
+  [54, "01:00:05:03", "+00:00:01:03", 28, "00:00:03:03"],
+  [-54, "01:00:02:22", "−00:00:01:03", 28, "00:00:00:22"],
 ])(
   "shows a signed rational delta and duration for %spx independent of the start timecode",
-  async (pixels, delta, duration) => {
+  async (pixels, target, delta, frames, duration) => {
     const clip = await prepareTrim();
     project.start_timecode = "01:00:00:00";
     prefsUi.snap = false;
@@ -1390,7 +1390,7 @@ it.each([
     await act(render);
     await pointer(handle("out"), "pointerdown", 272, 85);
     await pointer(clip, "pointermove", 272 + Number(pixels), 85);
-    expect(feedbackOutput()?.textContent).toBe(`${delta}时长 ${duration}`);
+    expect(feedbackOutput()?.textContent).toBe(`${target}Δ ${delta} · ${frames} 帧时长 ${duration}`);
     await pointer(clip, "pointercancel", 272 + Number(pixels), 85);
     expect(feedbackOutput()).toBeNull();
     expect(call).not.toHaveBeenCalled();

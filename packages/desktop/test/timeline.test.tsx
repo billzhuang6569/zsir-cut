@@ -3,11 +3,13 @@ import {
   type ClipView,
   frameAt,
   frameTime,
+  pixelAt,
   pointerFrameTime,
   pointerTime,
   printRational,
   sourceAt,
 } from "../src/timeline.js";
+import { fitTimelineScale, followPlayheadTarget } from "../src/timelineViewport.js";
 
 describe("rational playhead and source mapping", () => {
   it("floors blade pixels to the beginning of the frame, including fractional pixels and NTSC", () => {
@@ -73,4 +75,23 @@ it("reverses every audio channel without changing the decoded source", async () 
   expect([...(reversed[0] ?? [])]).toEqual([...(channels[0] ?? [])].reverse());
   expect([...(reversed[1] ?? [])]).toEqual([-1, 0.25, 0]);
   expect(channels[0]?.[2]).toBe(1);
+});
+
+it("fits exact rational durations using the available ruler pixels, including fractional zooms", () => {
+  const fit = fitTimelineScale(804, 104, "3603601/1000s");
+  expect(fit).not.toBeNull();
+  if (fit === null) throw new Error("expected a fitted scale");
+  expect(pixelAt("3603601/1000s", fit)).toBeCloseTo(700, 8);
+  expect(pointerTime(pixelAt("1001/1000s", fit), fit, "30000/1001")).toBe("1001/1000s");
+  expect(fitTimelineScale(804, 104, "0s")).toBeNull();
+  expect(fitTimelineScale(100, 104, "8s")).toBeNull();
+});
+
+it("follows both playback directions at the viewport edge and clamps the scroll to content", () => {
+  expect(followPlayheadTarget(500, 0, 600, 1200, true)).toBeNull();
+  expect(followPlayheadTarget(530, 0, 600, 1200, true)).toBe(230);
+  expect(followPlayheadTarget(1290, 700, 600, 800, true)).toBe(800);
+  expect(followPlayheadTarget(720, 700, 600, 1200, false)).toBe(420);
+  expect(followPlayheadTarget(20, 50, 600, 1200, false)).toBe(0);
+  expect(followPlayheadTarget(530, 0, 600, 0, true)).toBeNull();
 });

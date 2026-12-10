@@ -116,6 +116,18 @@ it("follows decoded frames without repeated seeks and keeps React updates below 
     await act(() => scheduled?.(2200));
     expect(state.playhead).toEqual({ at: "2s" });
     expect(seeks.mock.calls.at(-1)).toEqual([20]);
+    state = { ...state, playing: false };
+    await act(async () => render());
+    play.mockRejectedValueOnce(new DOMException("Interrupted by pause or load", "AbortError"));
+    state = { ...state, playing: true };
+    await act(async () => render());
+    expect(container.querySelector(".zc-move-status")?.textContent).toBe("");
+    state = { ...state, playing: false };
+    await act(async () => render());
+    play.mockRejectedValueOnce(new DOMException("Unsupported media", "NotSupportedError"));
+    state = { ...state, playing: true };
+    await act(async () => render());
+    expect(container.querySelector(".zc-move-status")?.textContent).toBe("预览无法播放，请检查素材格式");
     const css = readFileSync(new NodeURL("../src/timeline.css", import.meta.url), "utf8");
     const style = document.createElement("style");
     style.textContent = css;

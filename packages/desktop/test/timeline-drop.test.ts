@@ -66,6 +66,16 @@ it("distinguishes the ruler, existing lanes, gaps and the region under the last 
   expect(dropTrack(132, 128, [])?.target).toEqual({ index: 0 });
 });
 
+it("uses the original track insertion positions if A/B Roll hides audio rows", () => {
+  const visible = [
+    { id: "video", top: 128, bottom: 160, index: 0 },
+    { id: "captions", top: 166, bottom: 198, index: 3 },
+  ];
+  expect(dropTrack(163, 128, visible, 4)?.target).toEqual({ index: 3 });
+  expect(dropTrack(175, 128, visible, 4)?.target).toEqual({ track: "captions" });
+  expect(dropTrack(220, 128, visible, 4)?.target).toEqual({ index: 4 });
+});
+
 it.each([
   [true, "fcp", false, false, "insert"],
   [true, "fcp", false, true, "insert"],

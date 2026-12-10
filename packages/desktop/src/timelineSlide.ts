@@ -8,6 +8,7 @@ import {
   floor,
   mul,
   parseRational,
+  pixelRational,
   printRational,
   rational,
   sub,
@@ -110,7 +111,7 @@ export function slideGesture(project: ProjectView, anchor: ClipView, tool: "slip
   const affected = new Set([...clips, ...inEdges, ...outEdges]);
   const images = new Set(project.media.filter((media) => media.kind === "image").map((media) => media.id));
   return (pixels: number, scale: number) => {
-    const raw = div(rational(BigInt(Math.round(pixels))), rational(BigInt(scale)));
+    const raw = div(rational(BigInt(Math.round(pixels))), pixelRational(scale));
     const requested = snap(add(raw, div(rational(1n, 2n), rate)), rate, floor);
     const by =
       unavailable || (upper && compare(lower, upper) > 0)

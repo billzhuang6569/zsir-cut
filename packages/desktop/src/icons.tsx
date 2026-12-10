@@ -68,6 +68,12 @@ export const ICONS: Record<string, ReactNode> = {
       <path d="M8.2 7.8L20 19M8.2 16.2L20 5" />
     </>
   ),
+  splitAtHead: <path d="M4 7h5v10H4zM15 7h5v10h-5zM12 3v18" />,
+  rippleDelete: <path d="M4 6v12m16-12v12M5 12h5m-3-3 3 3-3 3m12-3h-5m3-3-3 3 3 3" />,
+  follow: <path d="M4 6h16v12H4zM9 3v18m4-9h4m-2-2 2 2-2 2" />,
+  guides: <path d="M3 5h18v14H3zM9 5v14m6-14v14M3 10h18m-18 4h18" />,
+  stepBack: <path d="M7 6v12m10-11-7 5 7 5z" />,
+  stepForward: <path d="M17 6v12M7 7l7 5-7 5z" />,
   flag: (
     <>
       <path d="M5.5 21V4M5.5 4.5h11l-2.2 4 2.2 4h-11" />

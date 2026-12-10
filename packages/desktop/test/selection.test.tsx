@@ -73,7 +73,9 @@ it("disables shell selection and centrally permits only copyable text and editab
   expect(get(".zc-step").closest(".zc-selectable")).toBeNull();
   for (const button of container.querySelectorAll<HTMLButtonElement>("button")) {
     expect(getComputedStyle(button).userSelect).toBe("none");
-    if (!button.disabled) expect(getComputedStyle(button).cursor).toBe("default");
+    expect(getComputedStyle(button).cursor).toBe(
+      button.disabled || button.getAttribute("aria-disabled") === "true" ? "not-allowed" : "pointer",
+    );
   }
 });
 

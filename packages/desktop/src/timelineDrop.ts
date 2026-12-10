@@ -1,7 +1,7 @@
 import type { ProjectView } from "./connection.js";
 import { type DropTarget, type PlaceMode, placementRange } from "./media.js";
 import type { UiState } from "./state.js";
-import { div, type MediaView, rational } from "./timeline.js";
+import { div, type MediaView, mul, pixelRational, rational } from "./timeline.js";
 import { snapEdges } from "./timelineMove.js";
 
 export function dropMode(
@@ -19,14 +19,15 @@ export function dropPosition(position: { x: number; y: number }, ratio: number) 
 export function dropTrack(
   y: number,
   rulerBottom: number,
-  rows: { id: string; top: number; bottom: number }[],
+  rows: { id: string; top: number; bottom: number; index?: number }[],
+  trackCount = rows.length,
 ): { target: DropTarget; top: number } | null {
   if (y < rulerBottom) return null;
   for (const [index, row] of rows.entries()) {
-    if (y < row.top) return { target: { index }, top: row.top };
+    if (y < row.top) return { target: { index: row.index ?? index }, top: row.top };
     if (y < row.bottom) return { target: { track: row.id }, top: row.top };
   }
-  return { target: { index: rows.length }, top: (rows.at(-1)?.bottom ?? rulerBottom) + 6 };
+  return { target: { index: trackCount }, top: (rows.at(-1)?.bottom ?? rulerBottom) + 6 };
 }
 
 export function dropTime(
@@ -39,7 +40,10 @@ export function dropTime(
 ) {
   const { x, left, scroll, label, scale } = geometry;
   const duration = media ? placementRange(project, media, state).duration : "0s";
-  const start = div(rational(BigInt(Math.round((x - left + scroll - label) * 1000))), rational(BigInt(scale * 1000)));
+  const start = div(
+    rational(BigInt(Math.round((x - left + scroll - label) * 1000))),
+    mul(pixelRational(scale), rational(1000n)),
+  );
   return snapEdges(
     project,
     [],

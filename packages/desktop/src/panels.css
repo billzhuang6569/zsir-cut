@@ -134,6 +134,24 @@
 .zc-parameters[data-panel="subtitles"] {
   padding-top: 0;
 }
-.zc-function-panel:has(> .zc-sub-controls) {
+.zc-function-panel > .zc-sub-controls {
+  height: auto;
+  min-width: 0;
   overflow: auto;
+  overflow-x: hidden;
+}
+.zc-function-panel > .zc-sub-controls > fieldset {
+  flex: 0 0 auto;
+  min-width: 0;
+  overflow: visible;
+}
+.zc-function-panel > .zc-sub-controls > .zc-sub-tracks {
+  flex-wrap: wrap;
+}
+:is(.zc-media-info, .zc-sub-parameters, .zc-voice-results) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+:is(.zc-media-info, .zc-sub-controls, .zc-sub-parameters, .zc-voice-form) :is(input, select, textarea) {
+  max-width: 100%;
 }

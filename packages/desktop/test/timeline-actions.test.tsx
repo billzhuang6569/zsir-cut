@@ -318,7 +318,7 @@ describe.each(["fcp", "premiere"] as const)("%s merged actions", (value) => {
     await action("play_pause");
     expect(state.playing).toBe(true);
     await action("shuttle_back");
-    expect(state.playing).toBe(true);
+    expect(state.playing).toBe(false);
     await action("shuttle_stop");
     expect(state.playing).toBe(false);
     await action("shuttle_fwd");
@@ -352,6 +352,7 @@ describe.each(["fcp", "premiere"] as const)("%s merged actions", (value) => {
     expect(zoom()).toBe("60");
     await action("zoom_out");
     expect(zoom()).toBe("48");
+    vi.spyOn(get(".zc-ruler-corner"), "getBoundingClientRect").mockReturnValue({ width: 80 } as DOMRect);
     await action("zoom_fit");
     expect(zoom()).toBe("90");
     await action("track_taller");
@@ -362,7 +363,9 @@ describe.each(["fcp", "premiere"] as const)("%s merged actions", (value) => {
     await action("toggle_snap");
     expect(ui.snap).toBe(true);
     await action("toggle_magnetic");
-    await act(() => window.dispatchEvent(new KeyboardEvent("keyup", { key: "p" })));
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: "p" }));
+    });
     expect(ui.magnetic).toBe(false);
     await action("toggle_history");
     expect(state.history?.open).toBe(true);
@@ -1620,4 +1623,133 @@ it("shows outgoing and incoming source frames while rolling a cut", async () => 
   await pointer(seam, "pointercancel", 240);
   expect(get(".zc-trim-frames")).toBeNull();
   expect(writes().filter(([verb]) => verb === "edit")).toHaveLength(0);
+});
+
+describe("timeline editing controls", () => {
+  it("persists A/B Roll and leaves both project tracks and preview audio untouched", async () => {
+    const mix = vi.spyOn(PreviewMix.prototype, "warm");
+    previewConfig = { port: 3123, token: "test" };
+    showViewer = true;
+    project.tracks.splice(1, 0, { id: "cover", name: "覆盖", kind: "video", enabled: true, clips: [] });
+    project.tracks.push({ id: "caption", name: "字幕", kind: "subtitle", enabled: true, clips: [] });
+    await act(async () => render());
+    const before = structuredClone(project);
+    const uiBefore = structuredClone(state);
+    const spans = mix.mock.lastCall?.[0];
+    const lanes = () =>
+      Array.from(host.querySelectorAll<HTMLElement>(".zc-track-lane"), (lane) => lane.dataset.trackId);
+    try {
+      await click(get(".zc-track-view button:last-child"));
+      expect(get(".zc-track-view button:last-child").getAttribute("aria-pressed")).toBe("true");
+      expect(lanes()).toEqual(["t0", "cover", "caption"]);
+      expect(mix.mock.lastCall?.[0]).toEqual(spans);
+      expect(spans?.some((span) => span.clip.id === "c10")).toBe(true);
+      expect(project).toEqual(before);
+      expect(state).toEqual(uiBefore);
+      expect(call.mock.calls.some(([verb]) => verb === "edit" || verb === "prefs_set")).toBe(false);
+      await act(async () => root.render(null));
+      await act(async () => render());
+      expect(lanes()).toEqual(["t0", "cover", "caption"]);
+      await click(get(".zc-track-view button:first-child"));
+      expect(lanes()).toEqual(["t0", "cover", "t1", "t2", "caption"]);
+    } finally {
+      localStorage.removeItem("zcut.timelineView");
+    }
+  });
+
+  it("keeps audio visible in A/B Roll if the timeline only has audio, captions and an empty video lane", async () => {
+    project = {
+      ...project,
+      tracks: [
+        ...project.tracks.map((track) => (track.kind === "video" ? { ...track, clips: [] } : track)),
+        { id: "caption", name: "字幕", kind: "subtitle", enabled: true, clips: [] },
+      ],
+    };
+    await act(async () => render());
+    try {
+      await click(get(".zc-track-view button:last-child"));
+      expect(host.querySelectorAll(".zc-track-audio")).toHaveLength(2);
+      expect(writes()).toHaveLength(0);
+    } finally {
+      localStorage.removeItem("zcut.timelineView");
+    }
+  });
+
+  it("fits a long sequence into the measured ruler viewport and returns to zero scroll", async () => {
+    project = { ...project, duration: { t: "181s" } };
+    await act(async () => render());
+    const scroller = get(".zc-timeline");
+    scroller.scrollLeft = 600;
+    vi.spyOn(get(".zc-ruler-corner"), "getBoundingClientRect").mockReturnValue({ width: 103 } as DOMRect);
+    await click(get('[aria-label="缩放适合全片"]'));
+    const scale = Number((get('[aria-label="时间线缩放"]') as HTMLInputElement).value);
+    expect(scale * 181).toBeCloseTo(697);
+    expect(get(".zc-ruler").style.width).toBe("697px");
+    expect(scroller.scrollLeft).toBe(0);
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("sends one split at the playhead even when the skimmer points elsewhere and ripples through the same Core operation as the key", async () => {
+    state = { ...state, selected: ["c00"] };
+    await act(async () => render());
+    await action("toggle_skimming");
+    await pointer(get('[data-selection-id="c00"]'), "pointermove", 49);
+    await click(get('[aria-label="在播放头处分割"]'));
+    expect(writes()).toHaveLength(1);
+    expect(lastOps()).toEqual([{ op: "split", clip_id: "c00", at: "2s" }]);
+    await click(get('[aria-label="波纹删除"]'));
+    expect(writes()).toHaveLength(2);
+    const request = writes()[1]?.[1];
+    expect(request?.ops).toEqual([{ op: "remove", clip_ids: ["c00"], ripple: true }]);
+    await action("ripple_delete");
+    expect(writes()[2]?.[1].ops).toEqual(request?.ops);
+    readOnly = true;
+    await act(async () => render());
+    expect((get('[aria-label="在播放头处分割"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((get('[aria-label="波纹删除"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("changes shuttle speed, stops and steps by frames, and leaves editor keystrokes alone", async () => {
+    showViewer = true;
+    await act(async () => render());
+    const rate = get('[aria-label="播放倍速"]') as HTMLSelectElement;
+    await key("L", rate);
+    expect(state.playing).toBe(false);
+    await key("L");
+    expect(state.playing).toBe(true);
+    expect(rate.value).toBe("1");
+    await key("L");
+    expect(rate.value).toBe("1.5");
+    await key("L");
+    expect(rate.value).toBe("2");
+    await key("J");
+    expect(rate.value).toBe("1.5");
+    await key("J");
+    expect(rate.value).toBe("1");
+    await key("J");
+    expect(state.playing).toBe(false);
+    await key("L");
+    expect(state.playing).toBe(true);
+    await key("K");
+    expect(rate.value).toBe("1");
+    expect(state.playing).toBe(false);
+    await key("J");
+    expect(rate.value).toBe("-1");
+    expect(state.playing).toBe(true);
+    await click(get('[aria-label="下一帧"]'));
+    expect(state.playhead).toEqual({ at: "51/25s" });
+    await click(get('[aria-label="上一帧"]'));
+    expect(state.playhead).toEqual({ at: "2s" });
+    expect(state.playing).toBe(false);
+    await act(() => {
+      rate.value = "2";
+      rate.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(rate.value).toBe("2");
+    await click(get('[aria-label="安全框和三分线"]'));
+    expect(get(".zc-picture .zc-preview-guides")).not.toBeNull();
+    await click(get('[aria-label="安全框和三分线"]'));
+    expect(get(".zc-picture .zc-preview-guides")).toBeNull();
+    expect(writes()).toHaveLength(0);
+  });
 });

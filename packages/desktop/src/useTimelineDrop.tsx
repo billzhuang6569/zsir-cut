@@ -70,12 +70,16 @@ function resolveDrop(options: Options, drag: Drag, point: Point, commit = false)
   const laneLeft = ruler.getBoundingClientRect().left;
   const label = laneLeft - viewport.left + element.scrollLeft;
   if (x < Math.max(laneLeft, viewport.left + label)) return null;
-  const rows = [...element.querySelectorAll<HTMLElement>("[data-track-id].zc-track-lane")].map((lane) => {
+  const trackIndexes = new Map(project.tracks.map((track, index) => [track.id, index]));
+  const rows = [...element.querySelectorAll<HTMLElement>("[data-track-id].zc-track-lane")].flatMap((lane) => {
+    const id = lane.dataset.trackId ?? "";
+    const index = trackIndexes.get(id);
+    if (index === undefined) return [];
     const { top, bottom } = lane.getBoundingClientRect();
-    return { id: lane.dataset.trackId ?? "", top, bottom };
+    return [{ id, top, bottom, index }];
   });
   const rulerBottom = rulerRow.getBoundingClientRect().bottom;
-  const spot = dropTrack(y, rulerBottom, rows);
+  const spot = dropTrack(y, rulerBottom, rows, project.tracks.length);
   if (!spot) return null;
   const media = drag.source === "card" ? project.media.find((item) => item.id === drag.id) : undefined;
   if (drag.source === "card" && !media) return null;

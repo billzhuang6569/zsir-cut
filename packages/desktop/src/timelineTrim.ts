@@ -14,6 +14,7 @@ import {
   mul,
   numberOf,
   parseRational,
+  pixelRational,
   printRational,
   rational,
   sub,
@@ -103,7 +104,7 @@ export function trimTarget(
   // Round bounds inward so off-grid source and audio boundaries remain legal.
   lower = div(rational(ceil(mul(lower, rate))), rate);
   const maximum = upper === null ? origin : div(rational(floor(mul(upper, rate))), rate);
-  const raw = add(origin, div(rational(BigInt(Math.round(pixels))), rational(BigInt(scale))));
+  const raw = add(origin, div(rational(BigInt(Math.round(pixels))), pixelRational(scale)));
   const target = snapEdges(
     project,
     clips.map((clip) => clip.id),
@@ -283,7 +284,7 @@ export function cueTrimTarget(
     ),
   ];
   const rate = parseRational(project.edit_rate);
-  const requested = add(at, div(rational(BigInt(Math.round(pixels))), rational(BigInt(scale))));
+  const requested = add(at, div(rational(BigInt(Math.round(pixels))), pixelRational(scale)));
   const raw = frameTime(floor(add(mul(requested, rate), rational(1n, 2n))), project.edit_rate);
   const quantized = parseRational(raw, true);
   let to = quantized;
@@ -292,7 +293,7 @@ export function cueTrimTarget(
   if (snap)
     for (const point of points) {
       const candidate = parseRational(point, true);
-      const gap = Math.abs(numberOf(mul(sub(quantized, candidate), rational(BigInt(scale)))));
+      const gap = Math.abs(numberOf(mul(sub(quantized, candidate), pixelRational(scale))));
       if (compare(candidate, lower) < 0 || compare(candidate, upper) > 0) continue;
       if (gap <= SNAP_DISTANCE && (distance === null || gap < distance)) {
         to = candidate;

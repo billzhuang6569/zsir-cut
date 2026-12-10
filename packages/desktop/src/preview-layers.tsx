@@ -48,7 +48,7 @@ export function PreviewLayer({
   at,
   playback,
   playing,
-  direction,
+  playbackRate,
 }: {
   clip: ClipView;
   media: MediaView;
@@ -57,7 +57,7 @@ export function PreviewLayer({
   at: string;
   playback: React.RefObject<string | null>;
   playing: boolean;
-  direction: bigint;
+  playbackRate: number;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const latestAt = useRef(at);
@@ -71,7 +71,7 @@ export function PreviewLayer({
       const time = pausedAt ?? playback.current ?? latestAt.current;
       if (!contains(clip.timeline_in.t, clip.timeline_out.t, time)) return;
       const source = numberOf(sourceAt(clip, time));
-      const rate = sourceSpeed(clip, time) * Number(direction);
+      const rate = sourceSpeed(clip, time) * playbackRate;
       const native = playing && rate >= 0.0625 && rate <= 16;
       if (!element.seeking && Math.abs(element.currentTime - source) > (native ? 0.08 * rate : 0.001))
         element.currentTime = source;
@@ -92,7 +92,7 @@ export function PreviewLayer({
       element.removeEventListener("loadedmetadata", sync);
       element.pause();
     };
-  }, [pausedAt, clip, direction, playback, playing]);
+  }, [pausedAt, clip, playbackRate, playback, playing]);
   const style = { ...layerStyle(project, clip, media), zIndex: 1 };
   return media.kind === "image" ? (
     <img src={src} alt="" aria-hidden style={style} />

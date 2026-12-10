@@ -156,7 +156,7 @@ it("fixes the overflowing shell and constrains content tracks instead of only hi
   expect(css).not.toMatch(/min-width: 1280px|min-height: 760px/);
   expect(css).toMatch(/\.zc-editor\s*\{[^}]*grid-template-rows: minmax\(0,/s);
   expect(css).toMatch(/\.zc-upper-row\s*\{[^}]*minmax\(0, 1fr\)[^}]*overflow: hidden/s);
-  expect(css).toMatch(/\.zc-function-panel\s*\{\s*overflow: auto/s);
+  expect(css).toMatch(/\.zc-function-panel\s*\{[^}]*overflow: hidden/s);
 });
 
 it.each(fields)("clears copied text when dragging %s", async (field) => {
